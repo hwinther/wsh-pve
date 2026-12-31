@@ -1008,7 +1008,7 @@ def build(srv):
               wake: Annotated[bool, Field(description=(
                   "a Sun mouse: first wiggle it a pixel right and left 56 times (~0.6 s, it ends where it "
                   "started). Solaris's mouse module throws away the first packets after X (re)opens the "
-                  "mouse (48, or about 10-14 with pve-qemu wsh/0440), so without this the first moves after "
+                  "mouse (48, or about 10-14 with pve-qemu wsh/0429), so without this the first moves after "
                   "dtlogin or a login go nowhere"))] = True,
               ) -> dict[str, Any]:
         """Move the guest's pointer and press its buttons (QMP input-send-event), on PVE and lab VMs. A
@@ -1133,7 +1133,7 @@ def screen_size(t):
 def run_mouse(t, action, dx, dy, x, y, button, hold_ms, count, mode, step, step_ms, wake=True):
     """The mouse tool: check the arguments against the pointer mode, then send the events, one
     input-send-event per motion step or button change. A Sun mouse gets lab.sun_mouse_wake's burst first
-    (wake): Solaris throws away the first packets after X opens the mouse (48 before pve-qemu wsh/0440)."""
+    (wake): Solaris throws away the first packets after X opens the mouse (48 before pve-qemu wsh/0429)."""
     mode, name = pointer_mode(t, mode)
     rel = dx is not None or dy is not None
     absolute = x is not None or y is not None

@@ -38,6 +38,13 @@ Variables:
                   then unmaps them: a model that kept them froze the guest at the next play
                   (pve-qemu wsh/0211)                                             (none)
   SOUND_ABORT_S   seconds of the long play before Ctrl-C                          (2)
+  SOUND_RATE_S    Solaris only: before the tone, play this many seconds of it (a multiple of 3) and
+                  compare with the guest's `time`: sound_rate_pct, the rate it played at. The wav
+                  file can't show that: the backend leaves out the time in which nothing plays.
+                  Then 0.5 s of silence and the tone, as with SOUND_ABORT          (none)
+  SOUND_RATE_MIN  the lowest sound_rate_pct that passes                            (90)
+  SOUND_HALF_TOL  how many samples a half period may be off (wavcheck's 2.5). A sample
+                  lost or repeated at the guest's 8 kHz moves one by 5.5             (none)
   RECORD          1 = record instead (sets AUDIO=dbus; not with SOUND): a 400 Hz square wave
                   from the lab goes into QEMU's audio input (dbus_audio.ToneSource on the
                   D-Bus display, peer to peer), the guest records 3 s of 8 kHz u-law (the
@@ -184,11 +191,16 @@ def play(m, v, guest, background=None):
         if guest != "sunos":
             raise RuntimeError("SOUND_ABORT is for the SunOS guest")
         abort(m, v)
+    rate_mode = bool(v.get("SOUND_RATE_S"))
+    if rate_mode:
+        if guest != "solaris" or player != "audioplay":
+            raise RuntimeError("SOUND_RATE_S is for audioplay in a Solaris guest")
+        play_rate(m, v)
     intr0 = interrupts(m, guest)
     wav = os.path.join(m.out, "audio.wav")
     before = wav_seconds(wav)
     skip = 0
-    if abort_mode and os.path.exists(wav):
+    if (abort_mode or rate_mode) and os.path.exists(wav):
         # where the tone starts in the file, in whole frames (4 bytes)
         skip = WAV_HEADER + (max(0, os.path.getsize(wav) - WAV_HEADER) // 4) * 4
     m.snap(f"sound: tone made, playing with {player}")
@@ -199,11 +211,7 @@ def play(m, v, guest, background=None):
     printed = m.expect(r"([\s\S]*?)" + PROMPT, 120).group(1)
     host_s = time.time() - t0
     at_prompt = wav_seconds(wav) - before
-    real = re.search(r"real\s+([\d.:]+)|([\d.]+)\s+real", printed)
-    guest_s = None
-    if real:
-        val = real.group(1) or real.group(2)
-        guest_s = float(val.split(":")[-1]) + (60 * float(val.split(":")[0]) if ":" in val else 0)
+    guest_s = real_seconds(printed)
     m.log(f"sound: {command!r} took {host_s:.2f} s on the host, guest time {guest_s}, "
           f"{at_prompt:.3f} s in the wav at the prompt")
     m.snap("sound: played")
@@ -416,6 +424,45 @@ def record_after(m, v, guest):
         return e
 
 
+def real_seconds(printed):
+    """The `real` time of `/usr/bin/time` in what a command printed, in seconds, or None."""
+    real = re.search(r"real\s+([\d.:]+)|([\d.]+)\s+real", printed)
+    if not real:
+        return None
+    val = real.group(1) or real.group(2)
+    return float(val.split(":")[-1]) + (60 * float(val.split(":")[0]) if ":" in val else 0)
+
+
+def au_header(size):
+    """The .au header for `size` bytes of 8 kHz u-law mono, as an argument for Solaris's `echo`."""
+    data = b".snd" + b"".join(n.to_bytes(4, "big") for n in (24, size, 1, RATE, 1))
+    return "".join(f"\\0{b:03o}" for b in data) + r"\c"
+
+
+def play_rate(m, v):
+    """SOUND_RATE_S: the tone's file played that long, its length against the guest's `time`; raises
+    below SOUND_RATE_MIN. What the driver answers late, and the time to open and drain, count."""
+    copies = max(1, round(float(v["SOUND_RATE_S"]) / SECONDS))
+    seconds = copies * SECONDS
+    shell(m, f"echo '{au_header(copies * BYTES)}' > /tmp/long.au")
+    shell(m, f"i=0; while [ $i -lt {copies} ]; do cat /tmp/tone.u; i=`expr $i + 1`; done >> /tmp/long.au")
+    out = shell(m, "wc -c < /tmp/long.au")
+    if not re.search(rf"^\s*{copies * BYTES + 24}\s*$", out, re.M):
+        raise RuntimeError(f"the long .au file isn't {copies * BYTES + 24} bytes: {out.strip()[-300:]}")
+    shell(m, "nawk 'BEGIN{for(i=0;i<4000;i++)printf \"%c\",255}' > /tmp/quiet.u")
+    m.snap(f"sound: playing {seconds} s for the rate")
+    took = real_seconds(shell(m, "/usr/bin/time audioplay -v 100 /tmp/long.au", 4 * seconds + 60))
+    if not took:
+        raise RuntimeError("the guest's `time` printed no real time")
+    pct = round(100 * seconds / took, 1)
+    m.log(f"sound: {seconds} s of sound played in {took} s, {pct}% of the rate")
+    m.metrics.update(sound_rate_pct=pct, sound_rate_played_s=took)
+    if pct < float(v.get("SOUND_RATE_MIN") or 90):
+        raise RuntimeError(f"sound: {seconds} s of sound took {took} s, {pct}% of the rate")
+    shell(m, "cat /tmp/quiet.u > /dev/audio")
+    time.sleep(0.5)
+
+
 def abort(m, v):
     """SOUND_ABORT=1: a play interrupted with Ctrl-C (SunOS's close drains, a signal aborts), then
     half a second of u-law silence (0xff). The `wav` backend writes through stdio, so the file's size
@@ -478,12 +525,13 @@ def check(m, v, played):
     if not os.path.exists(wav):
         raise RuntimeError("SOUND=1 but no audio.wav")
     if played.get("skip_bytes"):
-        # SOUND_ABORT: the interrupted play is in the file before the tone
+        # SOUND_ABORT, SOUND_RATE_S: an earlier play is in the file before the tone
         wav = wav_from(wav, played["skip_bytes"], os.path.join(m.out, "audio-tone.wav"))
     r = wavcheck.square_wave(wav, FREQ)
     key = "solaris-cat" if played["guest"] == "solaris" and played["player"] == "cat" else played["guest"]
     min_peak = float(v.get("SOUND_MIN_PEAK") or MIN_PEAK[key])
-    ok, reasons = wavcheck.square_check(r, SECONDS, min_peak)
+    half_tol = float(v.get("SOUND_HALF_TOL") or wavcheck.SQ_HALF_TOL)
+    ok, reasons = wavcheck.square_check(r, SECONDS, min_peak, half_tol=half_tol)
     max_peak = v.get("SOUND_MAX_PEAK")
     if max_peak and r.get("wave") and r["wave"]["peak_dbfs"] > float(max_peak):
         reasons.append(f"the tone peaks at {r['wave']['peak_dbfs']} dBFS, above {max_peak}")

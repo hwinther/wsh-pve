@@ -19,7 +19,8 @@ The guest changes the disk (logs, first-boot setup): give it a copy.
             the firmware giving up)                               (none: wait TIMEOUT)
   SOUND     1 = Solaris and Debian: after the commands of the first boot, play the 3 s 400 Hz tone
             through the Ultra 5/10's CS4231 (audioplay; Debian: `cat` to the OSS emulation's
-            /dev/audio, LINUX_SOUND first) and check audio.wav after the power-off (_sound.py)  (none)
+            /dev/audio, LINUX_SOUND first) and check audio.wav after the power-off (_sound.py; SOUND_RATE_S there
+            also measures the rate a longer play keeps)  (none)
   RECORD    1 = Solaris and Debian: instead, record 3 s of the lab's 400 Hz tone (audiorecord;
             Debian: `dd` from /dev/audio) and measure it in the guest (_sound.py)  (none)
 

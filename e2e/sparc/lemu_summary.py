@@ -14,8 +14,9 @@ line, "" when none). The label is the ref's name. Guests in matrix.LEMU_NEEDS sa
 first line of a failed case's status goes into the table, as in matrix.py's. A passed case whose
 first login was refused and retried (`login_retried` in its metrics, scenarios/_login.py) is named in
 the notes. The suites in matrix.LEMU_PER_CASE (sun4m-sound, sun4m-stopa, openboot-disks,
-openboot-features, sun4m-escc-pace, sun4u-linktoggle, sun4m-record, sun4m-dbri, ss10-bpp, plan9, sun-mouse: cases that aren't one guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
-for a passed play the seconds its command took.
+openboot-features, sun4m-escc-pace, sun4u-linktoggle, sun4m-record, sun4m-dbri, ss10-bpp, plan9, sun-mouse,
+linux-cd, sun4u-sound, sun4u-simba-sab, sun4v-vds: cases that aren't one guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
+for a passed play the seconds its command took (and the rate a longer one kept, `sound_rate_pct`).
 
 `report`: the whole summary: a warning first when the fork's master isn't tenox7/lemu's (the
 versions.txt lines "fork master", "upstream master", "fork vs upstream"), the firmware caveat, the lab
@@ -163,11 +164,15 @@ def case_rows(suite, label, runs):
     rows = []
     for name, *_ in matrix.MATRICES[f"lemu-{suite}"]:
         res = load_case(runs, name)
-        if res is None:
-            result, note = "-", ""
+        if res is None:  # QEMU that refused its command line left its message and no result.json
+            why = matrix.start_error(os.path.join(runs, name))
+            result, note = ("**FAIL**", first_line(why)) if why else ("-", "")
         elif res.get("code") == 0:
-            secs = (res.get("metrics") or {}).get("sound_cmd_s")
+            metrics = res.get("metrics") or {}
+            secs, pct = metrics.get("sound_cmd_s"), metrics.get("sound_rate_pct")
             result, note = "pass", (f"play {secs} s" if secs is not None else "")
+            if pct is not None:
+                note += f", rate {pct}%"
         else:
             result, note = "**FAIL**", first_line(res.get("status"))
         rows.append((name, f"| {name} | `{label}` | {result} | {note} |"))

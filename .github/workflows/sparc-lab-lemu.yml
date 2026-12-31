@@ -14,7 +14,8 @@ name: sparc lab LEMU
 #
 # build (one job per ref): qemu-system-sparc and qemu-system-sparc64 (e2e/sparc/lemu.sh, in the lab
 # image so the libraries fit), with the ref's own pc-bios images (openbios-sparc32, openbios-sparc64,
-# QEMU,tcx.bin, QEMU,cgthree.bin, and Sun's OpenBoot ultra5-obp-3.31.bin when the ref has it) and
+# QEMU,tcx.bin, QEMU,cgthree.bin, and openbios-sun4v and Sun's OpenBoot ultra5-obp-3.31.bin when the ref
+# has them) and
 # versions.txt. The firmware is always the ref's, never the lab's. LEMU carries our OpenBIOS patches
 # since master 88d8e6fed6 (machines/openbios/patches, openbios-sparc64 rebuilt with them on
 # 2026-12-10), so no guest is in matrix.py's LEMU_NEEDS; a ref whose firmware lacks a patch a guest
@@ -46,9 +47,8 @@ name: sparc lab LEMU
 # openboot-features without its CD cases) under Sun's OpenBoot 3.31 from the ref's pc-bios: the install
 # targets' stored disks under OpenBoot and the ref's OpenBIOS, and the BSDs on ttya, FreeBSD and
 # OpenBSD with the board's hme, the `ok` prompt and a BREAK on ttya. For branches that touch the Ultra
-# 5 board, the SAB 82532 or the ebus (wsh-pve's pve-qemu wsh/0264-0268, on feat/sun4u-openboot-bsd);
-# on LEMU master, which has OpenBoot but not those, the BSD and BREAK cases are expected to fail. A row
-# per case and ref.
+# 5 board, the SAB 82532 or the ebus (wsh-pve's pve-qemu wsh/0264-0268, in LEMU since tenox7/lemu#124;
+# on an older ref the BSD and BREAK cases fail). A row per case and ref.
 # sun4m-linux-idle: Linux's idle loop on the SS-5 (`-M SS-5,linux-idle=on|off`, wsh-pve's pve-qemu
 # wsh/0215-0217, 0315-0316, 0320-0321): Red Hat 5.2 (2.0.35), 6.0 (2.2.5), 6.2 (2.2.14) on the SS-5 and
 # Debian 4.0 (2.6.18, apc=noidle at SILO) on the SS-20 idle with the option on (below 10% of a core, the match traced) and
@@ -96,6 +96,14 @@ name: sparc lab LEMU
 # linux-cd: Linux 2.4 and 2.6 on sun4u (wsh/0388 and 0408) from Debian's 3.1r8 and 4.0r9 netinst CDs, no
 # disk: idle at the installer's first question with the halt on and off, and 3.1's look for the CD on ide.1.
 # ~6 min a ref; a row per case and ref.
+# sun4u-sound: the Ultra 5/10's CS4231 (wsh/0331 and the late answer fixes) under OpenBoot 3.31: NetBSD 11.1,
+# Solaris 10 and Debian 7 play and record, Solaris 10 also against the clock. LEMU master has no such device:
+# QEMU doesn't start there. ~23 min a ref, ~1 on master.
+# sun4u-simba-sab: wsh/0419 (the Simba's prefetchable range) and 0468 (the SAB 82532's receiver), NetBSD 11.1:
+# the running machine saved and loaded in a new QEMU under OpenBoot and OpenBIOS, and lines pasted into ddb;
+# all three fail on master. ~5 min a ref.
+# sun4v-vds: wsh/0558: Solaris 10 on sun4v-ldom reads its disk's label in a loop under disk load; on master
+# QEMU crashes within seconds. ~12 min a ref, ~6 on master.
 # A deliberate exception to "the sparc-lab runner
 # never runs pull request code" (sparc-lab.yml): the code is the owner's own fork, the run is started
 # by hand, and the job runs only when the owner started it (github.actor and github.triggering_actor).
@@ -114,7 +122,7 @@ on:
         required: true
         type: string
       suite:
-        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group), sun4m (SS-5), sun4m-audio (the SS-5's CS4231: Solaris 8/9 open /dev/audio), sun4m-sound (a tone played and checked), sun4m-stopa (Stop-A and go), openboot-disks or openboot-features (sun4u under Sun's OpenBoot 3.31), sun4m-linux-idle (Linux idle on the SS-5, linux-idle on and off), sun4m-escc-pace (Red Hat 5.x installers on ttya with and without escc.tx-pace-ns), sun4u-linktoggle (Solaris 10 DVD on sun4u, QMP set_link off/on, OpenBoot and OpenBIOS), sun4m-record (recording through the SS-5's CS4231), sun4m-dbri (DBRI play and record under Sun's SS-10 and SS-20 PROMs), ss10-bpp (NetBSD and Solaris on the SS-10 with its bpp), plan9 (Plan 9 2nd Edition on the SS-10 by boot net, with awk), plan9-cg3 (8 1/2 on the cg3: OpenBIOS 0050), sun4m-dbri-openbios (DBRI under OpenBIOS: OpenBIOS 0052), sun4u-tick (20 loaded NetBSD sun4u boots: OpenBIOS 0049), idle-old (Solaris 2.6 and 2.5.1 on sun4u and 2.2 on the SS-10, idle halt on and off), sun-mouse (the Sun mouse: Solaris 2.6 on the SS-20, Debian 7 on sun4u), linux-cd (Debian 3.1 and 4.0 install CDs on sun4u: Linux 2.4 and 2.6 idle, the CD on ide.1)"
+        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group), sun4m (SS-5), sun4m-audio (the SS-5's CS4231: Solaris 8/9 open /dev/audio), sun4m-sound (a tone played and checked), sun4m-stopa (Stop-A and go), openboot-disks or openboot-features (sun4u under Sun's OpenBoot 3.31), sun4m-linux-idle (Linux idle on the SS-5, linux-idle on and off), sun4m-escc-pace (Red Hat 5.x installers on ttya with and without escc.tx-pace-ns), sun4u-linktoggle (Solaris 10 DVD on sun4u, QMP set_link off/on, OpenBoot and OpenBIOS), sun4m-record (recording through the SS-5's CS4231), sun4m-dbri (DBRI play and record under Sun's SS-10 and SS-20 PROMs), ss10-bpp (NetBSD and Solaris on the SS-10 with its bpp), plan9 (Plan 9 2nd Edition on the SS-10 by boot net, with awk), plan9-cg3 (8 1/2 on the cg3: OpenBIOS 0050), sun4m-dbri-openbios (DBRI under OpenBIOS: OpenBIOS 0052), sun4u-tick (20 loaded NetBSD sun4u boots: OpenBIOS 0049), idle-old (Solaris 2.6 and 2.5.1 on sun4u and 2.2 on the SS-10, idle halt on and off), sun-mouse (the Sun mouse: Solaris 2.6 on the SS-20, Debian 7 on sun4u), linux-cd (Debian 3.1 and 4.0 install CDs on sun4u: Linux 2.4 and 2.6 idle, the CD on ide.1), sun4u-sound (the Ultra 5/10's CS4231 under OpenBoot), sun4u-simba-sab (NetBSD on sun4u saved and loaded, lines pasted into ddb), sun4v-vds (Solaris 10 on sun4v-ldom, disk labels under load)"
         type: choice
         options:
           - sun4u
@@ -137,6 +145,9 @@ on:
           - idle-old
           - sun-mouse
           - linux-cd
+          - sun4u-sound
+          - sun4u-simba-sab
+          - sun4v-vds
         default: sun4u
 
 permissions: {}
@@ -274,6 +285,11 @@ jobs:
               (cd "$OUT/firmware" && sha256sum ultra5-obp-3.31.bin | sed 's/^/firmware: /')
             else
               echo "firmware: none ultra5-obp-3.31.bin (the lab image's)"
+            fi
+            if [ -f "$OUT/firmware/openbios-sun4v" ]; then
+              (cd "$OUT/firmware" && sha256sum openbios-sun4v | sed 's/^/firmware: /')
+            else
+              echo "firmware: none openbios-sun4v (the lab image's)"
             fi
             echo "fork master: $FORK_MASTER (hwinther/lemu)"
             echo "upstream master: $UPSTREAM_MASTER (tenox7/lemu)"
@@ -450,7 +466,8 @@ jobs:
     # a hang after a link change fails its case 60 s later); sun4m-record ~40 (~70 on a ref whose record
     # hangs), sun4m-dbri ~80, ss10-bpp ~8 (~25 on master), plan9 ~6 (~20 on master), plan9-cg3 ~8,
     # sun4m-dbri-openbios ~80, sun4u-tick ~45 (estimated, from the cases' waits and the lab's plan9
-    # matrix runs); idle-old ~25, sun-mouse ~14-20 and linux-cd ~6 (the cases timed one by one on 2026-12-30)
+    # matrix runs); idle-old ~25, sun-mouse ~14-20 and linux-cd ~6 (the cases timed one by one on 2026-12-30);
+    # sun4u-sound ~23, sun4u-simba-sab ~5 and sun4v-vds ~12 (the cases timed one by one on 2026-12-31)
     timeout-minutes: 240
     permissions:
       contents: read
@@ -558,6 +575,7 @@ jobs:
             ${{ env.RUN_DIR }}
             !${{ env.RUN_DIR }}/**/disk.raw*
             !${{ env.RUN_DIR }}/**/*.sock
+            !${{ env.RUN_DIR }}/**/machine.state
             !${{ env.RUN_DIR }}/**/_frames/**
           retention-days: 14
           if-no-files-found: warn
