@@ -179,7 +179,7 @@ class WebStartMenu:
     """The layout menu of Web Start's command line mode over the methods of a Machine the scenario uses:
     it answers as Solaris 9 9/05 did on the 9G disk (16202 cylinders of 480 KB)."""
 
-    TOTAL, NEED = 16202, {"/": 113, "/usr": 973, "/var": 36, "/opt": 15}
+    TOTAL, CYL, NEED = 16202, 0.46875, {"/": 113, "/usr": 973, "/var": 36, "/opt": 15}
     MENU = ("\nFile System operations:\n\n1. Print the current partition table\n2. Modify a disk's partition table\n"
             "3. Return to beginning\n4. Done\n\n   Select the number corresponding to a file system operation, 'Return to\n"
             "   beginning' to change selections, or 'Done' to proceed with the install [4]:")
@@ -208,9 +208,9 @@ class WebStartMenu:
         self.text += out
 
     # --- the installer
-    @staticmethod
-    def mib(cyl):
-        return round(cyl * 0.46875)
+    @classmethod
+    def mib(cls, cyl):
+        return round(cyl * cls.CYL)
 
     def need(self, name):
         names = [n for n, _, _ in self.rows.values()]
@@ -245,7 +245,7 @@ class WebStartMenu:
     def show(self):
         used = sum(c for _, _, c in self.rows.values())
         if self.unit == 1:
-            out = (f"\n Disk Name      {self.disk}\n TotalSpace     7595\n Used Space     {self.mib(used)}\n"
+            out = (f"\n Disk Name      {self.disk}\n TotalSpace     {self.mib(self.TOTAL)}\n Used Space     {self.mib(used)}\n"
                    " Free Space     0\n Round Error    -1\n\n #   Slice Name    Size     Minimum Size\n")
         else:
             out = (f"\n Disk Name       {self.disk}\n TotalSpaceCyl   {self.TOTAL}\n Used Space Cyl  {used}\n"
@@ -257,7 +257,7 @@ class WebStartMenu:
             name, start, size = self.rows[i]
             need = self.need(name)
             out += (f" {i}.  {name:13} {self.mib(size)} MB  {need} MB\n" if self.unit == 1 else
-                    f" {i}.  {name:13} {start} Cyl   {size} Cyls  {int(need / 0.46875)} Cyls\n")
+                    f" {i}.  {name:13} {start} Cyl   {size} Cyls  {int(need / self.CYL)} Cyls\n")
         return out + "\n 8.  Done\n\n   Select a slice to modify, or Done to return to the previous menu [8]:"
 
     def table(self, key):
@@ -322,6 +322,20 @@ class WebStartLayout(unittest.TestCase):
         self.assertEqual(self.install("", menu), "y")
         self.assertEqual(menu.typed, [""])  # the answer as it has always been: the menu's default, Done
         self.assertEqual(menu.rows[0], ("/", 1092, 2423))
+
+    def test_a_layout_on_a_large_disk(self):
+        """100G on the Ultra 2: 25598 cylinders of 4 MB, so a size in the summary can be 4 MB off."""
+        class Large(WebStartMenu):
+            TOTAL, CYL = 25598, 4
+
+        menu = Large("c0t0d0")
+        menu.rows = {0: ("/", 128, 284), 1: ("swap", 0, 128), 7: ("/export/home", 412, 25186)}
+        self.assertEqual(self.install("/=rest swap=2048", menu), "y")
+        self.assertEqual(menu.rows, {0: ("/", 0, 25086), 1: ("swap", 25086, 512)})
+        menu = Large("c0t0d0")
+        self.assertEqual(self.install("/=5001 swap=1022 /var=301 /export/home=rest", menu), "y")
+        self.assertEqual(menu.rows[1], ("swap", 1251, 255))  # 1020 MB
+        self.assertEqual(menu.rows[3], ("/var", 1506, 75))
 
     def test_a_layout(self):
         menu = WebStartMenu("c0t0d0")

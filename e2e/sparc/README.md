@@ -3392,7 +3392,7 @@ No QEMU, OpenBIOS or qemu-server change.
 
 `targets.DISKS` names the disks `--disk-size` offers after the templates they reproduce, and each
 Sun-labelled target lists the ones it was tested with (`sun_disk("3G", "9G")`: `sizes`, the first
-the default); `install.disk_choice()` refuses any other. `sunlabel.write_disk()` writes the label
+the default); `install.disk_choice()` refuses any other, except on the targets that take any size ("Free disk sizes" below). `sunlabel.write_disk()` writes the label
 and its five backup copies (odd sectors 1-9 of the last track), so its images are the templates:
 `cmp` against `sparc-SUN2.9G.raw.template.xz` and `sparc-Qemu9G.raw.template.xz` decompressed
 found no difference, and `tests/test_targets.py` pins each template's label sector (sha256) and its
@@ -3431,6 +3431,91 @@ needs more than 3 GB.
 Not done: a 9G install of Solaris 2.5.1 (Solaris 8 and 9 are tested with the 9G disk only,
 a 3G one not tried); the in-guest `format` route for a
 blank second disk.
+
+### Free disk sizes
+
+`install --disk-size 100G` (#903, #920): Solaris 7 to 10 take any whole number of GiB from the default
+image's size up to the release's limit (a target's disk `free`, `targets.FREE_*`). The named sizes and the
+defaults are as before, byte for byte (`tests/test_disk_size.py`, `tests/test_targets.py`). A size that isn't in
+`free["tested"]` installs with a note in the log.
+
+| Targets | Up to | The limit | Source |
+| --- | --- | --- | --- |
+| Solaris 7, 8 and 9 on SCSI (SS-5, SS-10, SS-20, Ultra 2), Solaris 10 on `sun4v-ldom` | 1023G | a Sun label and ufs end at 1 TB (signed 32-bit block numbers) | Sun's [What's New in Solaris 9 4/03](https://docs.oracle.com/cd/E19683-01/817-0485/whatsnew-updates-27/index.html): larger disks need an EFI label and a 64-bit kernel; the label's 16-bit cylinders are no limit with cylinders of up to 16 MiB |
+| Solaris 8, 9 and 10 on sun4u (IDE) | 127G | the `dad` driver has 28-bit block numbers, 128 GiB (137 GB) | [dad.c](https://github.com/illumos/illumos-gate/blob/033fe5502e8d73564183eeb70cde2e5fb6bf7f9f/usr/src/uts/sun/io/dada/targets/dad.c) (OpenSolaris's: the capacity from IDENTIFY words 60 and 61); above 32 GB since [Solaris 8 10/00](https://www.cs.toronto.edu/sunmanagers/2001/0642.html), the lab has 2/02 |
+| Solaris 7 on sun4u (IDE) | 31G | a larger disk counts as its size modulo 32 GB | the Solaris FAQ as quoted [on sunmanagers](https://www.cs.toronto.edu/sunmanagers/2001/0642.html); [seen with a 40 GB disk](https://www.cs.toronto.edu/sunmanagers/2001/1184.html) |
+| Solaris 2.6 and older, SunOS 4 | the tested sizes | not tried with more; 2.6 and older use only 8 GB of an IDE disk | the same FAQ |
+
+- **The firmware is no limit.** OpenBIOS counts a partition's place in 64 bits and reads IDE with 28- and
+  48-bit commands (`packages/sun-parts.c`, `drivers/ide.c`). On sun4m `/` must end within 4 GB as before
+  (`root_end`), so there a large disk is for `/export/home` and the like. OpenBoot 3.25 on the Ultra 2
+  boots from anywhere on a 100G disk (below).
+- **The label** where the target has a Sun-labelled disk is `sunlabel.disk_geometry()`: cylinders of 1 MiB up to
+  32 GiB, 2 up to 64, 4 up to 128 (100G: `WSH100G cyl 25598 alt 2 hd 64 sec 128`), 8 and 16 above, so that the
+  count fits 16 bits. Sun's own large disks had cylinders of 5 to 10 MB.
+- **Blank disks** (`sol8-sun4u`, `sol9-sun4u`, `sol10-sun4u`, `sol10-sun4v-ldom`) stay blank and the installer
+  labels them. `sunlabel.installer_mib()` works out what that leaves, for `--layout`: `dad` takes 16 heads and 63
+  sectors, above 31.5 GiB 255 sectors; `sun4v-ldom`'s disk server 96 heads and 768 sectors.
+- **Time:** newfs writes all over the disk, so each GiB above the default adds 20 s to the install's time limits
+  (`DISK_TIME`). That is generous: on the lab host newfs of 100 GiB took under half a minute, and all of
+  `install --check` 49 minutes on `sol9-ultra2` instead of 42.
+
+**The room on the host.** The disk must be thin, or 100G takes 100 GiB. Before the VM is made `check_space()`
+reads the storage's configuration and free space:
+
+| `--storage` | A 100G disk |
+| --- | --- |
+| Directory, NFS, CIFS, CephFS, Btrfs (raw, as `wsh-lab` makes it) | thin: a sparse file; with `preallocation=full` or `falloc` on the storage all of it |
+| LVM-thin, Ceph RBD | thin |
+| ZFS | thin only with the storage's **Thin provision** (`sparse 1`), else ZFS reserves all of it |
+| LVM | can't be thin; the import also writes all of it with zeros |
+
+A thin storage needs room for what the install writes: the software and 2% of the disk. A storage that isn't
+thin gets a warning, or a refusal when it hasn't room for all of the disk. qcow2 isn't thinner: 16 MB of
+metadata for 100 GiB with PVE's defaults, against 12 KB for raw. The guests don't send TRIM, so a file that is
+deleted in the guest keeps its room on the host.
+
+Measured on the lab host (2026-12-31, no guest: PVE's own `qemu-img convert -n` with and without `zeroinit:`):
+
+| Step, 100 GiB | On the host |
+| --- | --- |
+| The labelled image | 12 KB |
+| Imported to a directory storage, raw / qcow2 | 12 KB / 19 MB |
+| Imported where PVE uses `zeroinit:` (directory, LVM-thin, ZFS pool, RBD) | only the label's sectors are written |
+| Imported to LVM | every block is written |
+| newfs, simulated: 728 KB of inodes in each group of 48 MB | 1.6 GB |
+| A full copy of that (qcow2) | 1.65 GB |
+| `--export` of that | 1.6 GB in 3 s (3.7 GB before: holes were 1 MiB or nothing, now 64 KB) |
+
+newfs can't be told to write less: none of the installers asks for its options. The inode
+tables take 1.5-1.6% of a slice of 6 GB or more (3-6% of a small one), all of it allocated since `fsirand` fills
+them with random numbers. So a 100G disk takes about 2.5 GB after Solaris 9 and 6 GB after Solaris 10.
+
+`--export` takes a free size too (it replaces the target's stored disk, whatever its size), checks the
+directory's room first, and `boot-test` reads the size from the sidecar. `--template` only renames a raw file;
+PVE has no templates on LVM.
+
+Installed in guests on a PVE node (2026-12-31, directory storage, raw; `install --check` with a script that writes
+the test file, then one more cold boot). Used on the host:
+
+| Install | Import | After newfs | After the install and `--check` | `install --check` |
+| --- | --- | --- | --- | --- |
+| `sol9-ultra2 --disk-size 100G --layout "/=rest,swap=2G"` | 12 KB | 1.5 GiB | 2.5 GiB | 49 min |
+| `sol10-sun4v-ldom`, the same options | 4 KB | 1.5 GiB | 5.9 GiB | 58 min |
+| `sol9-sun4u --disk-size 127G` | 4 KB | 2.0 GiB | 2.8 GiB | 44 min |
+| `sol9-ultra2` (the default 8 GiB) | 12 KB | 0.2 GiB | 0.9 GiB | 42 min |
+
+- **The whole disk is used.** `tunefs -e 1` makes ufs go to the next cylinder group after every block, so one file of
+  32 MB is all over the file system: from 0.4 to 97.9 GiB on the Ultra 2, 5.0 to 99.8 on sun4v, 1.7 to 126.9 on
+  sun4u's IDE disk. Its checksum was right after a cold boot, and in the image no block was in two places (an
+  address that wraps). New directories don't spread like that: ufs fills a group's inodes first.
+- **Booting from far out.** sun4v booted a `boot_archive` spread over 4.4 to 99.8 GiB; the Ultra 2 a `ufsboot` and
+  `unix` with blocks up to 16 and 25 GiB. A copy of the Ultra 2's system on slice 1, the last 2 GB of the disk, booted
+  with OpenBoot 3.25's `boot <disk>:b`: boot block, `ufsboot`, kernel and `/` all from beyond 98 GiB.
+- **A copy as `--export` makes it** of the Ultra 2's disk (3.4 GiB used by then): 3.7 GiB in 7 s, the same content.
+
+Not tested in a guest: Solaris 7 and 8, sizes above 127G, 100G on sun4m, a free size with `sol10-sun4u`, and the
+import to LVM, LVM-thin, ZFS or Ceph.
 
 ### Disk layout (`--layout`)
 

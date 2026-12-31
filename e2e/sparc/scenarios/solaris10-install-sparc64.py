@@ -16,6 +16,7 @@ boots with sparc64-boot-disk.py GUEST=solaris10 (the first boot asks for the key
   LAYOUT     the slices instead of the automatic layout, as disk_layout.dumps() writes them:
              "swap=1024 /=8192 /export/home=rest" (MB)                  (none)
   DISK_GB    size of the blank disk; the default software group needs ~5.3 GB  (16)
+  DISK_TIME  seconds more for the installation, for the newfs of a large disk  (0)
   MEM        MiB                                                        (1024)
 
 On sun4v-ldom (MACHINE=sun4v-ldom, pve-qemu's logical domain machine: virtual disk and DVD, vnet0,
@@ -43,7 +44,7 @@ from _suninstall_layout import auto_layout, check_profile, customize_disk, layou
 
 DEFAULTS = {**BASE, "MEM": "1024", "NET": "user", "DISK_GB": "16", "HOSTNAME": "sol10", "DHCP": "yes",
             "IP": "10.0.2.15", "NETMASK": "255.255.255.0", "ROOT_PASSWORD": "", "ROOTPW": "lab12345",
-            "TIMEOUT": "1200", "INSTALL_TIMEOUT": "10800", "MAX_SCREENS": "80", "LAYOUT": ""}
+            "TIMEOUT": "1200", "INSTALL_TIMEOUT": "10800", "MAX_SCREENS": "80", "LAYOUT": "", "DISK_TIME": "0"}
 
 EARLY_PANIC = "before the installer"  # in the status of a panic before anything is written to the disk
 TITLE = r"^\S? ?(\S.+?) (?:─{4}|q{4})"  # a screen's title line: "─ Time Zone ────"
@@ -215,7 +216,7 @@ def run(m, v):
     m.metrics["questions_s"] = round(time.time() - t0, 1)
     m.snap("installing")
 
-    i = m.expect_any([r"Solaris 10 software installation succeeded", r"panic\[cpu"], int(v["INSTALL_TIMEOUT"]))
+    i = m.expect_any([r"Solaris 10 software installation succeeded", r"panic\[cpu"], int(v["INSTALL_TIMEOUT"]) + int(v["DISK_TIME"]))
     if i == 1:
         m.quiet(5, 300)
         m.snap("panic")
