@@ -105,6 +105,7 @@ run. `tests/test_login.py` checks this on a scripted console.
 | `bench.py` | boots an installed Solaris disk, checks the CPUs `psrinfo` lists (`CPUS`, default `SMP`), then times boot to login, a `nawk` loop, `PARALLEL` copies of it at once (default `SMP`), a 64 MB write + `sync` and a raw read, with QEMU's host CPU use idle and during the parallel run; `SOAK` adds a load phase. `init 5` at the end | SS-5: ~5 min, SS-20: ~3 min |
 | `bench-disk.py` | boots an installed Solaris disk with the bench disk (`DISK2`, "The bench disk") on target 4, mounts it, runs its `run.sh` (Dhrystone, Whetstone, Hanoi, nbench, lmbench subset with its network tests over `lo0`, the `nawk` loop, and lmbench over `le0` to the lab container: `NET=user` by default, `tap`, or `none`) and puts every `BENCH` value into `result.json`, with the host's load average; `init 5` at the end | ~10-12 min (7-8 of them `run.sh`) |
 | `smp-soak.py` | boots an installed Solaris disk with `SMP` CPUs and the bench disk (`DISK2`), checks that `psrinfo` lists them on-line, times one and `SMP` copies of Dhrystone and the `nawk` loop (speed-up), then loads every CPU for `SOAK` seconds (Dhrystone, Hanoi, `nawk`, a `tar` of the bench disk through `compress` with its `cksum` checked, a write, a fork loop; `SMP` + 1 shells) while `mpstat 60` records the CPUs; fails on a hang, a CPU off-line, a checksum mismatch or a CPU below `BUSY` % busy | `SOAK` + ~5 min |
+| `sun-prom-cpus.py` | starts a Sun PROM `STARTS` times (6), each in a new QEMU sharing `HOST_CPUS` (4) host CPUs with `LOAD` (8) busy loops, and wants `SMP` CPUs in every banner; no system is booted. LEMU suite `sun4m-smp` | ~4 s a start (LEMU master, which finds one CPU) |
 | `netbsd-smp-soak.py` | boots an installed NetBSD 11.1 sparc disk (SS-20, OpenBIOS) with the install CD (`ISO`) and `SMP` CPUs; on the GENERIC kernel it puts the CD's `GENERIC.MP` (`KERNEL`) in place as `/netbsd` and reboots into it, checks `hw.ncpu` and `booting secondary processors` in dmesg, measures QEMU's host CPU use at the idle shell (`CPU_BELOW`), then loads every CPU for `SOAK` seconds (`SMP` + 1 shells looping an `awk` job, a `tar` of `/bin` through `gzip` with its `cksum` checked, a 10 MB write with `sync`, a fork loop), with a `WRITE_MB` write + `sync` and `hw.ncpu` from the console every 300 s; fails on a hang, a changed CPU count, a checksum mismatch or a CPU below `BUSY` % busy (`kern.cp_time.N`) | `SOAK` + ~4 min |
 | `smp-idle.py` | boots an installed Solaris disk with `SMP` CPUs and the bench disk (`DISK2`), checks `psrinfo`, measures QEMU's host CPU use at the shell over `SECONDS` and the guest clock, the echo of `true` and ten `sleep 1`, then times work that has to wake an idle CPU: lmbench `lat_pipe` and `lat_proc fork`, a shell loop of 200 `expr`, a `dd \| cat \| cat` pipeline, bursts of short `nawk` jobs, one and `SMP` copies of Dhrystone and the `nawk` loop; `STRESS` adds `SMP` + 1 shell loops of short jobs, `sleep 1`, pipelines and `expr` for that many seconds with `psrinfo` every 60 s. For `solaris-smp-idle` (`submodules/SPARC.md`, "SMP"); numbers in `result.json` | ~7 min + `STRESS` |
 | `bench-build.py` | boots the build disk with the hand-over CD and a blank labelled `DISK2`, runs `build.sh`, which compiles the benchmarks and makes `DISK2` the bench disk; compile times go to `result.json` | ~3 min (SS-20) |
@@ -249,6 +250,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `lemu-idle-old`, `lemu-sun-mouse` | A LEMU branch's build: Solaris 2.6 and 2.5.1 on `sun4u` and Solaris 2.2 on the SS-10 idle with the halt on and off; the Sun mouse under Solaris 2.6 on the SS-20 (cg3, cg6, and cg3 without wake-up packets) and under Debian 7 on `sun4u`; see "LEMU branches" | ~25 min, ~14-20 min |
 | `lemu-linux-cd` | A LEMU branch's build: Debian 3.1's and 4.0's install CDs on `sun4u` (Linux 2.4.27 and 2.6.18) idle at the first question with the halt on and off, and 3.1's installer finding its CD on `ide.1`; see "LEMU branches" | ~6 min |
 | `lemu-sun4u-sound`, `lemu-sun4u-simba-sab`, `lemu-sun4v-vds` | A LEMU branch's build: NetBSD 11.1, Solaris 10 and Debian 7 play and record on the Ultra 5/10's CS4231 under OpenBoot; NetBSD 11.1 on `sun4u` saved and loaded, and lines pasted into its ddb; Solaris 10 on `sun4v-ldom` reading its disk's label under load; see "LEMU branches" | ~23 min, ~5 min, ~12 min |
+| `lemu-sun4m-smp` | A LEMU branch's build: Solaris 2.6 with 1, 2 and 4 CPUs under Sun's SS-20 PROM and with 2 under the SS-10's (`smp-soak.py`), and the SS-20 PROM started 6 times with 4 CPUs on a busy host (`sun-prom-cpus.py`); see "LEMU branches" | ~21 min (estimated), ~5 min on LEMU master |
 | `openboot` (= `openboot-disks` + `openboot-features`, which can run side by side), `openboot-known` | Sun's OpenBoot 3.31 on `sun4u` (`BIOS=ultra5-obp-3.31.bin`, needs a package with the image and pve-qemu `wsh/0254`): the install targets' stored disks (Solaris 7-10, Debian 7, FreeBSD 12.4) to login under OpenBoot and, for the times, under OpenBIOS with the same 1024 MB; Solaris 9 with 256, 512 and 768 MB (`Memory size`) and its network over the board's sunhme (`hme1`, a ping) and over a second one on `pciB` (`hme2`, its own MAC address, a ping; pve-qemu `wsh/0470`-`0471`; under OpenBIOS too, `hme1`, patch 0057 and `wsh/0522`); the Solaris 7 and Debian 12 CDs with `-boot d` on ttya and NetBSD 11.1's on the Rage Pro and the Creator3D (also at its largest mode, 1920x1200); Solaris 9's `ffb` driver and X (Xsun, CDE) on the Creator3D, its packages from the Solaris 9 DVD (`sol9-obp-ffb-x`, and at 1920x1200 `sol9-obp-ffb-x-max`); FreeBSD 12.4 with no NIC (the board's hme, pve-qemu `wsh/0267`); NetBSD 11.1 and OpenBSD 8.0 on ttya from their disks and CDs, lines pasted into NetBSD's ddb (`wsh/0468`), and OpenBSD with a ping over the board's hme (`wsh/0264`-`wsh/0267`); and `openboot-prompt.py` on ttya and on the Rage Pro with Stop-A, and a BREAK on ttya. `openboot-known` holds what fails under OpenBoot today, each until its cause is fixed (empty since the BSD fixes). Needs `--disks /mnt/os/disks` | ~25 min side by side |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
@@ -295,7 +297,7 @@ request can say how Linux, Solaris and NetBSD boot on it. It is started by hand 
   `sun4u-linktoggle` (see **sun4u-linktoggle** below), `sun4m-record`, `sun4m-dbri`, `ss10-bpp` or
   `plan9` (see **sun4m-record, sun4m-dbri, ss10-bpp and plan9** below), `idle-old`, `sun-mouse` or
   `linux-cd` (see **idle-old**, **sun-mouse** and **linux-cd** below), `sun4u-sound`, `sun4u-simba-sab` or
-  `sun4v-vds` (see the three of those names below).
+  `sun4v-vds` (see the three of those names below), or `sun4m-smp` (see **sun4m-smp** below).
 
 **The baseline.** Every run builds and tests two refs of hwinther/lemu, each with its own `pc-bios`
 images: the branch, and the fork's `master`. The summary has a row for each next to the other, so it
@@ -529,6 +531,18 @@ The jobs:
    | `sun4u-sound`, Solaris 10 | pass, 30 s played at 99.7% of the rate; records | QEMU doesn't start |
    | `sun4u-sound`, Debian 7 | plays and records | QEMU doesn't start |
    | `sun4u-sound`, NetBSD 11.1 | records; plays (3 of 3 with the tolerance above) | QEMU doesn't start |
+
+   **sun4m-smp** (`matrix.py lemu-sun4m-smp`, chosen by hand) is for branches that start or schedule sun4m's CPUs;
+   the first is tenox7/lemu#178, which starts them all under Sun's PROMs. A row per case and ref:
+   - `smp-sol26-ss20prom-1cpu`, `-2cpu`, `-4cpu` and `smp-sol26-ss10prom-2cpu` (`smp-soak.py` with the bench disk):
+     the banner's CPU list, `psrinfo`, the timed jobs and, with more than one CPU, `SOAK=120`.
+   - `ss20prom-4cpu-busy-host` (`sun-prom-cpus.py`): #178 waits by the host CPU time its vCPU threads have had, so
+     this one makes them wait for a host CPU.
+
+   On LEMU master `db6a046669` (lab, 2026-12-31, each case once, built as the workflow does) the PROMs list one CPU:
+   `-1cpu` passes (208 s), the other Solaris cases fail at the banner (12-16 s) and 0 of the 6 starts list 4 CPUs
+   (24 s). pve-qemu-kvm 11.1.3-7+wsh22 gave the same for `-1cpu` and `-4cpu`. No ref that starts them has run yet.
+   For a later SMP branch, add a case to the list in `matrix.py`.
 5. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
    summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: the
    drift warning when there is one, a row per lab guest and ref (boot, login, idle host CPU with the

@@ -214,6 +214,20 @@ NET_FAIL_WAIT = 20  # seconds after `Boot device: ...le@` for that failure befor
 STOP_A_RETRY = 3  # more RARP timeouts after a Stop-A before it is pressed again
 
 
+# The CPUs in its banner: `SPARCstation 20 MP (4 X 390Z50), No Keyboard`, `SPARCstation 10 (1 X SuperSPARC-II), ...`
+SUN_PROM_CPUS = r"^SPARC\S+ \d+[^\n(]*\((\d+) X [^\n)]*\)"
+
+
+def sun_prom_cpus(m, smp):
+    """After the banner: fail unless the Sun PROM lists `smp` CPUs (metric `prom_cpus`)."""
+    banner = re.search(SUN_PROM_CPUS, m.text, re.M)
+    if not banner:
+        raise AssertionError("no CPU list in the PROM's banner")
+    m.metrics["prom_cpus"] = int(banner.group(1))
+    if m.metrics["prom_cpus"] != smp:
+        raise AssertionError(f"the PROM lists {banner.group(1)} CPUs, expected {smp}: {banner.group(0)}")
+
+
 def sun_prom_ok(m, timeout=600, also=()):
     """Wait for a Sun PROM's `ok` after a power-on or reset. Returns (keyboard, i): keyboard is whether
     the banner said `Keyboard Present` (True too when the banner was missed, e.g. attached late), i is

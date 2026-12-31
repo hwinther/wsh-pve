@@ -163,5 +163,18 @@ class Keyboard(unittest.TestCase):
         self.assertEqual(m.typed, ["ttya io\r"])
 
 
+class Cpus(unittest.TestCase):
+    def test_banner_list(self):
+        """After prom_boot; the MP banner as real machines print it, and LEMU master's one CPU of four."""
+        for text, n in ((SS20_POST.replace("1 X", "4 X"), 4), ("SPARCstation 10 (1 X SuperSPARC-II), No Keyboard\n", 1)):
+            m = PromConsole("Cpu #1 Nothing there\n" + text)
+            _sparc32.sun_prom_cpus(m, n)
+            self.assertEqual(m.metrics["prom_cpus"], n)
+        with self.assertRaisesRegex(AssertionError, r"^the PROM lists 1 CPUs, expected 4: SPARCstation 20 MP \(1 X"):
+            _sparc32.sun_prom_cpus(PromConsole(SS20_POST), 4)
+        with self.assertRaisesRegex(AssertionError, "no CPU list"):
+            _sparc32.sun_prom_cpus(PromConsole(SS5_POST), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

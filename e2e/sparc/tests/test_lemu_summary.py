@@ -349,6 +349,16 @@ class Matrices(unittest.TestCase):
             self.assertRegex(f.read(), r'FIRMWARE_OPTIONAL="[^"]*\bopenbios-sun4v\b')
         self.assertIn("race", matrix.LEMU_PER_CASE["sun4v-vds"])
 
+    def test_sun4m_smp_suite(self):
+        """Every case under a Sun PROM; the soaks long enough for mpstat's second sample."""
+        cases = {name: rest for name, *rest in matrix.MATRICES["lemu-sun4m-smp"]}
+        self.assertEqual([v["SMP"] for *_, v in cases.values()], ["1", "2", "4", "2", "4"])
+        for scenario, _, _, v in cases.values():
+            self.assertIn(v["BIOS"], matrix.SUN_PROMS)
+            if scenario == "smp-soak.py" and v["SMP"] != "1":
+                self.assertGreaterEqual(int(v["SOAK"]), 120)
+        self.assertTrue(lemu_summary.per_case("sun4m-smp"))
+
     def test_workflow_options(self):
         """Every lemu-* matrix is a choice of the workflow's suite input, and nothing else is."""
         path = os.path.join(HERE, "..", "..", ".github", "workflows", "sparc-lab-lemu.yml")

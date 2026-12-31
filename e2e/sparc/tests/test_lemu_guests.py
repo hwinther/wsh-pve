@@ -15,6 +15,7 @@ import matrix  # noqa: E402
 
 SL = importlib.import_module("sparc64-save-load")
 VDS = importlib.import_module("sun4v-vds-stress")
+CPUS = importlib.import_module("sun-prom-cpus")
 SUM, OTHER = "3f6d52a10effdecc43f280ec96b789f3", "0" * 32
 SUM8 = [f"{n:032x}" for n in range(8)]
 # What QEMU printed at the load without pve-qemu wsh/0419 (the patch's message)
@@ -177,6 +178,32 @@ class NoStart(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(wait + "qemu-system-sparc64: Property 'sun4u-machine.audiodev' not found\n")
             self.assertEqual(matrix.start_error(d), "Property 'sun4u-machine.audiodev' not found")
+
+
+class PromCpus(unittest.TestCase):
+    def go(self, banners):
+        """run() with a QEMU per banner; None: the PROM hangs."""
+        def machine(n):
+            m = mock.Mock(out="/x", metrics={}, elapsed=lambda: 1.0)
+            m.expect.side_effect = [CPUS.lab.Timeout("no banner") if n is None else mock.Mock(group=lambda _: str(n))]
+            return m
+
+        ms = [machine(n) for n in banners]
+        v = {**CPUS.DEFAULTS, "SMP": "4", "STARTS": str(len(ms)), "LOAD": "2"}
+        with mock.patch.object(CPUS.lab, "Machine", side_effect=ms[1:]) as new, \
+                mock.patch.object(CPUS, "qemu_args", return_value=[]), \
+                mock.patch.object(CPUS.subprocess, "Popen", side_effect=lambda *a: mock.Mock()) as popen:
+            try:
+                CPUS.run(ms[0], v)
+            finally:
+                self.assertEqual((new.call_count, popen.call_count), (len(ms) - 1, 2))
+                self.assertTrue(all(m.stop.called for m in ms))
+        return ms[0].metrics["starts"]
+
+    def test_starts(self):
+        self.assertEqual(self.go([4, 4, 4]), [4, 4, 4])
+        with self.assertRaisesRegex(AssertionError, r"^1 of 3 starts listed 4 CPUs: \[4, None, 1\]"):
+            self.go([4, None, 1])
 
 
 if __name__ == "__main__":
