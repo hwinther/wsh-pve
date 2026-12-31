@@ -12,6 +12,7 @@ come after that, not before.
 
 | Area | State | PRs |
 | --- | --- | --- |
+| Every machine with an ESP (Sun Ultra 2, sun4m, Am53C974 and DC390 cards): a snapshot with RAM or a live migration under disk load could lose a SCSI command, and the guest stood still until its driver gave up (OpenBSD on the Ultra 2: 57 s, in 4 of 30 snapshots). The controller did not save the data that waits in it, and started I/O while the VM was stopped. With the Am53C974 cards the guest's next bus reset then ended QEMU. pve-qemu `wsh/0567`-`0571`, qtest `wsh/0572` (`submodules/SPARC.md`, "SCSI commands of the ESP in a migration"). Lab, moved 30 times under disk load: OpenBSD on the Ultra 2 lost 2 commands in snapshots and 4 in live migrations before, none now; NetBSD on the SS-5 1 before, none now. Not yet run through PVE | open | (this PR) |
 | SS-5: recordings in NetBSD had silence in them on a busy host (a 400 Hz tone came out as 222 Hz): the CS4231 took them through its output mixer, which NetBSD leaves on. pve-qemu `wsh/0560`, qtest `wsh/0561` (`submodules/SPARC.md`, "Recordings with gaps while the CS4231 mixes"). Playing the input through the mixer can still have gaps then | this PR |
 | sun4u with the Creator3D (`submodules/SPARC.md`, "The Creator3D: overlays, moving windows and Solaris 2.6 and 7"): X never came up in Solaris 2.6 and 7, windows with an overlay visual stayed empty in Solaris 9 and 10, polygons were up to a pixel off, and moving windows flashed in wrong colours. pve-qemu `wsh/0533`-`0539`, each with a qtest that fails without it but the last, which is style only. Two parts are LEMU's, one more is based on it. States move both ways between this and 11.1.3-7+wsh12. Not yet run through PVE | open | (this PR) |
 | sun4u with the Creator3D: a live migration or a snapshot with RAM kept old pixels of what a 3D program drew while it ran (`submodules/SPARC.md`, "The Creator3D's buffers B and C in a migration"). The card marked only buffer A for sending again; pve-qemu `wsh/0530` marks the hidden buffer and the Z buffer too, with a qtest (`0531`) that fails without it. Lab, Solaris 10 with Sun OpenGL: wrong pages in 5 of 6 moves before, none in 6 of 6 now, and drawing costs the same (`glDrawPixels` with Z 4.6% more). Also LEMU's fix for a serial Tx interrupt that got lost with two CPUs (`wsh/0532`): its qtest fails without it, but no guest here lost output. Not yet run through PVE | open | (this PR) |
@@ -1385,9 +1386,7 @@ merged; what is left of them is item 2 under "Next".
     in the guest;
   - idle halt with two CPUs: an idle guest keeps two host cores busy (201% measured, 3-6% with one CPU). A CPU may only halt
     when no vector from the other is on its way, and that vector must wake it (`target/sparc/sparc64_idle.c`);
-  - a RAM snapshot (or live migration) under disk load can lose a SCSI command: in 4 of 30 with OpenBSD, with one CPU too, and the guest
-    stands still for about a minute until its driver resets the bus. `vmstate_esp` leaves out `async_buf` and `async_len`
-    (`hw/scsi/esp.c`), so every machine with an ESP may have it; only the Ultra 2 was measured;
+  - snapshots with RAM and live migrations under disk load through PVE, also between two nodes, after the ESP's fix (`wsh/0567`-`0572`);
   - Linux's clock is slow when OpenBoot 3.25 measures the CPU's 300 MHz too high at its start (302-328 MHz in 20 resets with one CPU
     on a busy host). Find how it measures, and what in the timer or `%tick` makes it late;
   - Debian's `-smp` kernel uses a whole host core when idle, with one CPU as well: the idle halt does not take effect with it;
