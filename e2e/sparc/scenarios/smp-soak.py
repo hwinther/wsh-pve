@@ -5,7 +5,7 @@ disk with the bench disk (DISK2, "The bench disk") on target 4. Ends with `init 
     lab.py run scenarios/smp-soak.py --out /mnt/sparc/runs/s1 --var DISK=<copy of an installed disk> \
         --var DISK2=/mnt/sparc/disks/bench-sol26.raw --var MACHINE=SS-20 --var SMP=2 --var SOAK=1800
 
-Steps: psrinfo must list SMP CPUs on-line; the speed-up: one copy of each JOBS benchmark, then SMP
+Steps: a Sun PROM's banner must list SMP CPUs (`prom_cpus`), then psrinfo as many on-line; the speed-up: one copy of each JOBS benchmark, then SMP
 copies at once (host seconds from Return to the end; `speedup` = SMP x one / all); the soak: SMP + 1
 shell loops for SOAK seconds, each round running Dhrystone, Hanoi, the nawk loop, a tar of the bench
 disk through compress/uncompress (its cksum checked against a reference), a 10 MB write and a fork
@@ -26,7 +26,7 @@ import re
 import statistics
 import time
 
-from _sparc32 import DEFAULTS as BASE, login, power_off, prom_boot, qemu_args as sparc32_args
+from _sparc32 import DEFAULTS as BASE, login, power_off, prom_boot, qemu_args as sparc32_args, sun_prom_cpus
 from idle import run_timed
 
 DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "NO_CD": "1", "DISK2_ID": "4", "DISK2_RO": "1",
@@ -76,6 +76,8 @@ def online(m):
 def run(m, v):
     smp = int(v.get("SMP") or 1)
     prom_boot(m, v, "disk")
+    if not v["BIOS"].startswith("openbios"):
+        sun_prom_cpus(m, smp)
     login(m, v["PROMPT"], int(v["BOOT_TIMEOUT"]))
     m.metrics["boot_s"] = round(m.elapsed(), 1)
     dev = f"/dev/dsk/c0t{v['DISK2_ID']}d0s0"

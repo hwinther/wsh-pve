@@ -1305,6 +1305,20 @@ MATRICES["lemu-sun4u-simba-sab"] = [
 MATRICES["lemu-sun4v-vds"] = [
     ("sol10-sun4v-ldom-label-load", "sun4v-vds-stress.py", SOL10_LDOM, None, {"SECONDS": "300", **LEMU_FAIL}),
 ]
+# More than one CPU under Sun's PROMs on a LEMU branch (suite sun4m-smp, for branches that start or schedule
+# sun4m CPUs, tenox7/lemu#178 first): smp-soak.py on Solaris 2.6 as in the `smp` matrix, but under the PROM, whose
+# banner must list the CPUs before psrinfo does; and the SS-20 PROM started again and again on a busy host. On
+# LEMU master the PROMs find one CPU, so all but the 1-CPU case fail at the banner. SOAK=120 is the shortest that
+# gives mpstat a sample; with one CPU only the timed jobs run.
+LEMU_SMP = {**BENCH, "SOAK": "120", "BOOT_TIMEOUT": "600"}
+MATRICES["lemu-sun4m-smp"] = [
+    ("smp-sol26-ss20prom-1cpu", "smp-soak.py", SOL26SS20PROM, None, {**LEMU_SMP, **SS20PROM, "SMP": "1", "SOAK": "0"}),
+    ("smp-sol26-ss20prom-2cpu", "smp-soak.py", SOL26SS20PROM, None, {**LEMU_SMP, **SS20PROM, "SMP": "2"}),
+    ("smp-sol26-ss20prom-4cpu", "smp-soak.py", SOL26SS20PROM, None, {**LEMU_SMP, **SS20PROM, "SMP": "4"}),
+    ("smp-sol26-ss10prom-2cpu", "smp-soak.py", SOL26SS10, None,
+     {**LEMU_SMP, **SS10PROM, "SMP": "2", "BOOT_ARGS": "-r"}),
+    ("ss20prom-4cpu-busy-host", "sun-prom-cpus.py", None, None, {**SS20PROM, "SMP": "4"}),
+]
 # What a suite shown per guest expects of LEMU master, added to the text above its table
 LEMU_EXPECT = {
     "idle-old": ("Expected on a ref without wsh-pve's pve-qemu `wsh/0273` (Solaris 2.2 Generic, SS-10) and "
@@ -1315,6 +1329,14 @@ LEMU_EXPECT = {
                  "The cases with the halt off pass on every ref."),
 }
 LEMU_PER_CASE = {
+    "sun4m-smp": ("Sun's SS-20 and SS-10 PROMs (from the lab image) with 1, 2 and 4 CPUs. `smp-sol26-*`: the PROM's "
+                  "banner and then Solaris 2.6's `psrinfo` must list every CPU; one and N copies of two jobs are "
+                  "timed; with more than one CPU, 2 minutes of load, in which every CPU must be busy and no checksum "
+                  "wrong. `ss20prom-4cpu-busy-host`: the PROM started 6 times to its banner, QEMU and 8 busy loops on "
+                  "4 host CPUs. Expected on a ref that leaves the other CPUs off under Sun's PROM (without "
+                  "tenox7/lemu#178), LEMU master among them: the PROM lists one CPU, so every case but "
+                  "`smp-sol26-ss20prom-1cpu` fails at the banner. That one is a regression case and passes on every "
+                  "ref. tenox7/lemu#178 was not tried with an SS-10 PROM or with Solaris 2.6 by its author."),
     "sun4u-sound": ("NetBSD 11.1, Solaris 10 and Debian 7 (Linux 3.2) on sun4u under Sun's OpenBoot 3.31, 1024 MB, "
                     "serial console. `sound-*` plays a 3 s 400 Hz tone through the Ultra 5/10's CS4231 into a `wav` "
                     "audiodev, checked after the power-off: 400 Hz, no sample lost or repeated and no gap. "
