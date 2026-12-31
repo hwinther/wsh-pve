@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 573abf11..6c9bd960 100644
+index 573abf11..175814c5 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,136 @@
+@@ -1,10 +1,142 @@
++qemu-server (9.2.26+wsh20) trixie; urgency=medium
++
++  * feat(ultra2): a second CPU for the Sun Ultra 2 (#922)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Thu, 31 Dec 2026 12:29:56 +0000
++
 +qemu-server (9.2.26+wsh19) trixie; urgency=medium
 +
 +  * fix(sparc): ship the Ultra 2's PROM in pve-qemu-kvm and check for it
