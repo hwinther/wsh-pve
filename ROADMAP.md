@@ -1377,13 +1377,19 @@ merged; what is left of them is item 2 under "Next".
   (`ip24prom.bin`) and IRIX media are never published: the owner supplies them, as with Sun's
   firmware.
 - **Sun Ultra 2 (sun4u with SBus) in PVE.** The machine is in the pve-qemu series since 2026-12-29 (`wsh/0544`-`0557`, from
-  tenox7/lemu#150): one CPU, FAS366 SCSI, on-board hme, CS4231, cg6, Sun's OpenBoot 3.25. Solaris 9, NetBSD 11.1, Debian 13
+  tenox7/lemu#150): one CPU or, since 2026-12-30, two (`wsh/0562`-`0566`), FAS366 SCSI, on-board hme, CS4231, cg6, Sun's OpenBoot 3.25. Solaris 9, NetBSD 11.1, Debian 13
   and FreeBSD 12.4 boot from disk (`submodules/SPARC.md`, "The Sun Ultra 2"). Open:
   - a test on a real node: a live migration between two nodes, backup and restore;
   - `qm shutdown` in Solaris 9, NetBSD and Debian, which ignore the power button (`wsh/0556`): no fix planned, PVE says to shut down
     in the guest;
-  - the second CPU: LEMU's queue of interrupt vectors in `target/sparc`, a CPU number in `ASI_UPA_CONFIG`, idle halt with two
-    CPUs. The queue touches every sun4u guest, so with its own before and after tests;
+  - idle halt with two CPUs: an idle guest keeps two host cores busy (201% measured, 3-6% with one CPU). A CPU may only halt
+    when no vector from the other is on its way, and that vector must wake it (`target/sparc/sparc64_idle.c`);
+  - a RAM snapshot (or live migration) under disk load can lose a SCSI command: in 4 of 30 with OpenBSD, with one CPU too, and the guest
+    stands still for about a minute until its driver resets the bus. `vmstate_esp` leaves out `async_buf` and `async_len`
+    (`hw/scsi/esp.c`), so every machine with an ESP may have it; only the Ultra 2 was measured;
+  - Linux's clock is slow when OpenBoot 3.25 measures the CPU's 300 MHz too high at its start (302-328 MHz in 20 resets with one CPU
+    on a busy host). Find how it measures, and what in the timer or `%tick` makes it late;
+  - Debian's `-smp` kernel uses a whole host core when idle, with one CPU as well: the idle halt does not take effect with it;
   - the Creator3D at UPA port 0x1e with our model (`hw/display/ffb.c`) instead of LEMU's 2D one; check what OpenBoot 3.25 and
     the drivers expect of its IDs;
   - OpenBIOS has no driver for the SYSIO or the FAS366; nothing planned.
@@ -1598,7 +1604,8 @@ merged; what is left of them is item 2 under "Next".
   - **Prior art since:** tenox7/lemu#150 (merged on 2026-12-28, "Sun Ultra 2" above) runs two CPUs on
     its `ultra2` under Sun's OpenBoot: the MID in `ASI_UPA_CONFIG`, dispatch through 0x77/0x48, and a
     queue of 16 vectors per CPU instead of an early NACK, which OpenBSD can miss. That is most of step 1,
-    and with Sun's PROM step 2 isn't needed. Idle halt is off there with two CPUs (step 3).
+    and with Sun's PROM step 2 isn't needed. Idle halt is off there with two CPUs (step 3). Our `ultra2` has it
+    since 2026-12-30 (`wsh/0562`-`0566`); a plain `sun4u` would set the same flag (`upa_mp`).
   - **If picked up:** a time-boxed proof of steps 1-3 with wisp and NetBSD; go on only if NetBSD shows `hw.ncpu = 2` and passes a 30-minute soak. SMP on sun4v/`niagara` stays out of scope: it has no mondo queues, disk or network.
 - **A Sun Fire V480 (UltraSPARC III): an idea for a quiet period, not started** (#902, 2026-12-30).
   Asked for: Solaris 8 and 9, 64-bit, up to 4 CPUs, on a Sun Fire V440 or V480. Nothing is promised.

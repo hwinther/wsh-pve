@@ -2555,7 +2555,7 @@ index 644287bc..2a103888 100644
      my $cachedmtime = $kvm_mtime->{$binary} // -1;
      return $kvm_user_version->{$binary}
 diff --git a/src/PVE/QemuServer/Machine.pm b/src/PVE/QemuServer/Machine.pm
-index 960af5a9..fae4407a 100644
+index 960af5a9..dfd904d6 100644
 --- a/src/PVE/QemuServer/Machine.pm
 +++ b/src/PVE/QemuServer/Machine.pm
 @@ -5,9 +5,13 @@ use warnings;
@@ -2622,7 +2622,7 @@ index 960af5a9..fae4407a 100644
  };
  
  sub default_machine_for_arch {
-@@ -135,6 +166,1308 @@ sub default_machine_for_arch {
+@@ -135,6 +166,1312 @@ sub default_machine_for_arch {
      return $machine;
  }
  
@@ -3265,6 +3265,8 @@ index 960af5a9..fae4407a 100644
 +our $SPARC64_ULTRA2_PROFILE = {
 +    machine => 'ultra2',
 +    firmware => 'ultra2-obp-3.25.bin',
++    # two UPA slots; the second CPU needs pve-qemu-kvm's wsh patches 0562 to 0566
++    'max-cpus' => 2,
 +    # groups of 512 MB of DIMMs; QEMU refuses any other size
 +    memory => [512, 1024, 1536, 2048],
 +    vga => [qw(cg6 serial0 none)], # the first is the default
@@ -3358,9 +3360,11 @@ index 960af5a9..fae4407a 100644
 +        if !grep { $_ == $memory } $p->{memory}->@*;
 +
 +    my $cpus = ($conf->{sockets} // 1) * ($conf->{cores} // 1);
-+    die "sparc64: $machine takes one CPU (sockets 1, cores 1), not $cpus\n" if $cpus != 1;
-+    die "sparc64: 'vcpus' can't be set to $conf->{vcpus}, $machine takes one CPU\n"
-+        if $conf->{vcpus} && $conf->{vcpus} != 1;
++    die "sparc64: $machine takes at most $p->{'max-cpus'} CPUs (sockets x cores), not $cpus\n"
++        if $cpus > $p->{'max-cpus'};
++    die "sparc64: 'vcpus' must be the number of CPUs (sockets x cores, $cpus), not $conf->{vcpus};"
++        . " CPU hotplug is not supported on $machine\n"
++        if $conf->{vcpus} && $conf->{vcpus} != $cpus;
 +    die "sparc64: 'cpu' can't be set, the machine's default CPU is used\n"
 +        if defined($conf->{cpu});
 +
@@ -3931,7 +3935,7 @@ index 960af5a9..fae4407a 100644
  sub assert_valid_machine_property {
      my ($machine_conf) = @_;
      if ($machine_conf->{viommu} && $machine_conf->{viommu} eq "intel") {
-@@ -169,6 +1502,7 @@ my sub machine_base_type {
+@@ -169,6 +1506,7 @@ my sub machine_base_type {
      return 'q35' if $machine_type =~ m/q35/;
      return 'i440fx' if $machine_type =~ m/^pc/;
      return 'virt' if $machine_type =~ m/^virt/;
@@ -3939,7 +3943,7 @@ index 960af5a9..fae4407a 100644
  
      die "unable to determine machine base type '$machine_type'\n";
  }
-@@ -305,11 +1639,44 @@ sub machine_version_cmp {
+@@ -305,11 +1643,44 @@ sub machine_version_cmp {
      );
  }
  
@@ -3986,7 +3990,7 @@ index 960af5a9..fae4407a 100644
  }
  
  sub get_machine_pve_revisions {
-@@ -319,18 +1686,15 @@ sub get_machine_pve_revisions {
+@@ -319,18 +1690,15 @@ sub get_machine_pve_revisions {
          return $PVE_MACHINE_VERSION->{$1};
      }
  
@@ -4009,7 +4013,7 @@ index 960af5a9..fae4407a 100644
  }
  
  sub can_run_pve_machine_version {
-@@ -508,6 +1872,7 @@ sub get_power_state_flags {
+@@ -508,6 +1876,7 @@ sub get_power_state_flags {
  
      my $options = [];
  
@@ -4017,7 +4021,7 @@ index 960af5a9..fae4407a 100644
      # they're enabled by default in QEMU, so only add the flags to disable them
      if (!$s3) {
          push $options->@*, '-global', "${object}.disable_s3=1";
-@@ -515,6 +1880,7 @@ sub get_power_state_flags {
+@@ -515,6 +1884,7 @@ sub get_power_state_flags {
      if (!$s4) {
          push $options->@*, '-global', "${object}.disable_s4=1";
      }
@@ -9034,14 +9038,15 @@ index 00000000..a8a10075
 +scsi2: local:8006/vm-8006-cloudinit.qcow2,media=cdrom
 diff --git a/src/test/cfg2cmd/sparc64-ultra2-cores-error.conf b/src/test/cfg2cmd/sparc64-ultra2-cores-error.conf
 new file mode 100644
-index 00000000..51537594
+index 00000000..6dd0bd31
 --- /dev/null
 +++ b/src/test/cfg2cmd/sparc64-ultra2-cores-error.conf
-@@ -0,0 +1,6 @@
-+# TEST: the Sun Ultra 2 refuses a second CPU
-+# EXPECT_ERROR: sparc64: ultra2 takes one CPU (sockets 1, cores 1), not 2
+@@ -0,0 +1,7 @@
++# TEST: the Sun Ultra 2 refuses a third CPU
++# EXPECT_ERROR: sparc64: ultra2 takes at most 2 CPUs (sockets x cores), not 4
 +arch: sparc64
 +cores: 2
++sockets: 2
 +machine: ultra2
 +memory: 512
 diff --git a/src/test/cfg2cmd/sparc64-ultra2-cpu-error.conf b/src/test/cfg2cmd/sparc64-ultra2-cpu-error.conf
@@ -9312,6 +9317,42 @@ index 00000000..f7c0bced
 +machine: ultra2
 +memory: 512
 +serial2: socket
+diff --git a/src/test/cfg2cmd/sparc64-ultra2-smp.conf b/src/test/cfg2cmd/sparc64-ultra2-smp.conf
+new file mode 100644
+index 00000000..ca0bbdc6
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ultra2-smp.conf
+@@ -0,0 +1,5 @@
++# TEST: the Sun Ultra 2 with both of its CPUs
++arch: sparc64
++cores: 2
++machine: ultra2
++memory: 1024
+diff --git a/src/test/cfg2cmd/sparc64-ultra2-smp.conf.cmd b/src/test/cfg2cmd/sparc64-ultra2-smp.conf.cmd
+new file mode 100644
+index 00000000..888f24f0
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ultra2-smp.conf.cmd
+@@ -0,0 +1,19 @@
++/usr/bin/qemu-system-sparc64 \
++  -id 8006 \
++  -name vm8006 \
++  -no-shutdown \
++  -chardev 'socket,id=qmp,path=/var/run/qemu-server/8006.qmp,server=on,wait=off' \
++  -object 'monitor-qmp,chardev=qmp,id=monitor-qmp' \
++  -chardev 'socket,id=qmp-event,path=/var/run/qmeventd.sock,reconnect-ms=5000' \
++  -object 'monitor-qmp,chardev=qmp-event,id=monitor-qmp-event' \
++  -pidfile /var/run/qemu-server/8006.pid \
++  -daemonize \
++  -bios ultra2-obp-3.25.bin \
++  -smp '2,sockets=1,cores=2,maxcpus=2' \
++  -nodefaults \
++  -boot 'menu=on,strict=on,reboot-timeout=1000,splash=/usr/share/qemu-server/bootsplash.jpg' \
++  -vga cg6 \
++  -vnc 'unix:/var/run/qemu-server/8006.vnc,password=on' \
++  -m 1024 \
++  -iscsi 'initiator-name=iqn.1993-08.org.debian:01:aabbccddeeff' \
++  -machine 'accel=tcg,type=ultra2+pve0'
 diff --git a/src/test/cfg2cmd/sparc64-ultra2-sun4u-bios-error.conf b/src/test/cfg2cmd/sparc64-ultra2-sun4u-bios-error.conf
 new file mode 100644
 index 00000000..95a16497
@@ -9337,6 +9378,19 @@ index 00000000..17d6d5a8
 +memory: 512
 +net0: sunhme=BC:24:11:B2:46:05,bridge=vmbr0
 +net1: sunhme=BC:24:11:B2:46:06,bridge=vmbr0
+diff --git a/src/test/cfg2cmd/sparc64-ultra2-vcpus-error.conf b/src/test/cfg2cmd/sparc64-ultra2-vcpus-error.conf
+new file mode 100644
+index 00000000..f2b357fe
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ultra2-vcpus-error.conf
+@@ -0,0 +1,7 @@
++# TEST: the Sun Ultra 2 refuses fewer vcpus than CPUs (CPUs to hot-plug later)
++# EXPECT_ERROR: sparc64: 'vcpus' must be the number of CPUs (sockets x cores, 2), not 1; CPU hotplug is not supported on ultra2
++arch: sparc64
++cores: 2
++machine: ultra2
++memory: 512
++vcpus: 1
 diff --git a/src/test/cfg2cmd/sparc64-ultra2-vga-std-error.conf b/src/test/cfg2cmd/sparc64-ultra2-vga-std-error.conf
 new file mode 100644
 index 00000000..24854e1b

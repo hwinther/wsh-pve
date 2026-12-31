@@ -105,6 +105,8 @@ def ultra2_args(v, out):
     bios = v["BIOS"] if is_openboot(v) else "ultra2-obp-3.25.bin"
     args = [v["QEMU"], "-L", fw, "-nodefaults", "-machine", f"accel=tcg,type={v['MACHINE']}",
             "-m", v["MEM"], "-bios", bios, "-vga", v["VGA"] or "none"]
+    if int(v.get("SMP") or 1) > 1:  # two at most
+        args += ["-smp", v["SMP"]]
     if v["CONSOLE"] == "serial" and v["VGA"] not in ("", "none"):
         args += ["-prom-env", "input-device=ttya", "-prom-env", "output-device=ttya"]
     first = "cdrom disk" if v["ISO"] and v.get("BOOT") == "d" else "disk cdrom"

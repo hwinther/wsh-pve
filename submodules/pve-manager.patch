@@ -1726,7 +1726,7 @@ index 00000000..d1e092f2
 +    },
 +});
 diff --git a/www/manager6/qemu/Architecture.js b/www/manager6/qemu/Architecture.js
-index b8412b6f..b12fe939 100644
+index b8412b6f..a1608d01 100644
 --- a/www/manager6/qemu/Architecture.js
 +++ b/www/manager6/qemu/Architecture.js
 @@ -10,6 +10,8 @@ Ext.define('PVE.qemu.Architecture', {
@@ -1753,7 +1753,7 @@ index b8412b6f..b12fe939 100644
      },
  
      defaultProcessorModel: {
-@@ -32,11 +42,403 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -32,11 +42,407 @@ Ext.define('PVE.qemu.Architecture', {
      defaultMachines: {
          x86_64: 'pc',
          aarch64: 'virt',
@@ -1833,8 +1833,8 @@ index b8412b6f..b12fe939 100644
 +    },
 +
 +    // the most CPUs (sockets x cores) a sparc VM takes, or undefined for the other architectures:
-+    // per machine and firmware on sparc32 ('__default__' or empty: SS-5, OpenBIOS), one on sun4u and
-+    // the Ultra 2, the sun4v-ldom profile's most on sun4v-ldom
++    // per machine and firmware on sparc32 ('__default__' or empty: SS-5, OpenBIOS), one on sun4u, the
++    // profile's most on sun4v-ldom and the Ultra 2
 +    getSparcMaxCpus: function (arch, machine, bios) {
 +        let me = PVE.qemu.Architecture;
 +        if (arch === 'sparc') {
@@ -1843,6 +1843,9 @@ index b8412b6f..b12fe939 100644
 +            }
 +            return me.getSparc32Profile(machine)?.maxCpus?.[bios] ?? 1;
 +        } else if (arch === 'sparc64') {
++            if (me.isSparc64Ultra2(arch, machine)) {
++                return me.sparc64Ultra2Profile.maxCpus;
++            }
 +            return me.isSparc64Ldom(arch, machine) ? me.sparc64LdomProfile.maxCpus : 1;
 +        }
 +        return undefined;
@@ -1885,7 +1888,7 @@ index b8412b6f..b12fe939 100644
 +    },
 +
 +    // The Sun Ultra 2 profile (machine: ultra2), mirrored from $SPARC64_ULTRA2_PROFILE in qemu-server
-+    // (PVE::QemuServer::Machine), which validates it: one UltraSPARC-II on SBus. Only Sun's OpenBoot
++    // (PVE::QemuServer::Machine), which validates it: one or two UltraSPARC-IIs on SBus. Only Sun's OpenBoot
 +    // 3.25 starts it; the VM doesn't start on a node without that PROM (in wsh-pve's pve-qemu-kvm, or
 +    // from wsh-sun-proms). Four memory sizes, disks and CD-ROMs on the built-in wide SCSI (scsi0 to
 +    // scsi15, not scsi7, the controller's own ID; OpenBoot boots a disk on scsi0 and a CD-ROM on
@@ -1893,6 +1896,7 @@ index b8412b6f..b12fe939 100644
 +    sparc64Ultra2Profile: {
 +        machine: 'ultra2',
 +        firmware: 'ultra2-obp-3.25.bin',
++        maxCpus: 2,
 +        memory: [512, 1024, 1536, 2048],
 +        defaultMemory: 1024,
 +        maxNics: 1,
@@ -2157,7 +2161,7 @@ index b8412b6f..b12fe939 100644
      },
  
      allowedScsiHw: {
-@@ -50,21 +452,73 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -50,21 +456,73 @@ Ext.define('PVE.qemu.Architecture', {
              'pvscsi',
          ],
          aarch64: ['virtio-scsi-pci', 'virtio-scsi-single'],
@@ -2232,7 +2236,7 @@ index b8412b6f..b12fe939 100644
      },
  
      allowedTPMVersions: {
-@@ -79,6 +533,10 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -79,6 +537,10 @@ Ext.define('PVE.qemu.Architecture', {
                  return gettext('x86 (64-bit)');
              case 'aarch64':
                  return gettext('ARM (64-bit)');
@@ -2243,7 +2247,7 @@ index b8412b6f..b12fe939 100644
              default:
                  return Proxmox.Utils.unknownText;
          }
-@@ -103,9 +561,51 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -103,9 +565,51 @@ Ext.define('PVE.qemu.Architecture', {
      },
  
      // returns if the given architecture is the native host architecture of the given nodename
@@ -4054,7 +4058,7 @@ index fa0dac3a..43cddae3 100644
          });
      },
 diff --git a/www/manager6/qemu/ProcessorEdit.js b/www/manager6/qemu/ProcessorEdit.js
-index bc8e4723..ae7d2afb 100644
+index bc8e4723..15529c5d 100644
 --- a/www/manager6/qemu/ProcessorEdit.js
 +++ b/www/manager6/qemu/ProcessorEdit.js
 @@ -23,11 +23,19 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
@@ -4078,7 +4082,7 @@ index bc8e4723..ae7d2afb 100644
          },
      },
  
-@@ -115,6 +123,122 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -115,6 +123,127 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
          me.arch = arch;
          me.lookup('cputype').setArch(arch);
          me.lookup('cpuFlags').setArch(arch);
@@ -4143,6 +4147,11 @@ index bc8e4723..ae7d2afb 100644
 +                }
 +            } else if (me.insideWizard && !ldom && me.ldomCpusPreset) {
 +                me.ldomCpusPreset = false;
++                // the preset goes with sun4v-ldom: the Ultra 2 would take its two CPUs
++                if (ultra2 && total === PVE.qemu.Architecture.sparc64LdomProfile.defaultCpus) {
++                    vm.set({ socketCount: 1, coreCount: 1 });
++                    me.lookup('cores').setValue(1);
++                }
 +            }
 +        }
 +        for (const ref of ['sockets', 'cores']) {
@@ -4201,7 +4210,7 @@ index bc8e4723..ae7d2afb 100644
      },
  
      setKvm: function (kvm) {
-@@ -129,10 +253,14 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -129,10 +258,14 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
          {
              xtype: 'proxmoxintegerfield',
              name: 'sockets',
@@ -4216,7 +4225,7 @@ index bc8e4723..ae7d2afb 100644
              bind: {
                  value: '{socketCount}',
              },
-@@ -140,11 +268,15 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -140,11 +273,15 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
          {
              xtype: 'proxmoxintegerfield',
              name: 'cores',
@@ -4232,7 +4241,7 @@ index bc8e4723..ae7d2afb 100644
              bind: {
                  value: '{coreCount}',
              },
-@@ -170,6 +302,46 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -170,6 +307,46 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
      ],
  
      columnB: [
@@ -4264,7 +4273,7 @@ index bc8e4723..ae7d2afb 100644
 +            userCls: 'pmx-hint',
 +            hidden: true,
 +            value: gettext(
-+                "Ultra 2: one CPU, an UltraSPARC II. While the VM waits at OpenBoot's ok prompt it keeps a host core busy.",
++                "Ultra 2: up to 2 UltraSPARC II CPUs (sockets x cores). With two, the guest keeps two host cores busy even when idle. At OpenBoot's ok prompt each CPU keeps a host core busy.",
 +            ),
 +        },
 +        {
@@ -4279,7 +4288,7 @@ index bc8e4723..ae7d2afb 100644
          {
              xtype: 'displayfield',
              userCls: 'pmx-hint',
-@@ -187,6 +359,7 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -187,6 +364,7 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
          {
              xtype: 'proxmoxintegerfield',
              name: 'vcpus',
@@ -4287,7 +4296,7 @@ index bc8e4723..ae7d2afb 100644
              minValue: 1,
              maxValue: 1,
              value: '',
-@@ -246,6 +419,7 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -246,6 +424,7 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
              xtype: 'proxmoxcheckbox',
              fieldLabel: gettext('Enable NUMA'),
              name: 'numa',
@@ -4295,7 +4304,7 @@ index bc8e4723..ae7d2afb 100644
              uncheckedValue: 0,
          },
      ],
-@@ -329,6 +503,8 @@ Ext.define('PVE.qemu.ProcessorEdit', {
+@@ -329,6 +508,8 @@ Ext.define('PVE.qemu.ProcessorEdit', {
                      }
                  }
                  me.setValues(data);

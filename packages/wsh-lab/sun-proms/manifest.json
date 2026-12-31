@@ -48,7 +48,7 @@
       "machine": "ultra2",
       "size": 1048576,
       "sha256": "292427adf6743c8d556204ba56e29ae65797d5d523e61e7b4d2c24e686187fd9",
-      "description": "Ultra 2 OpenBoot 3.25: bios: ultra2-obp-3.25.bin on machine ultra2 (arch: sparc64), the only firmware it takes (one CPU; 512, 1024, 1536 or 2048 MB)"
+      "description": "Ultra 2 OpenBoot 3.25: bios: ultra2-obp-3.25.bin on machine ultra2 (arch: sparc64), the only firmware it takes (one or two CPUs; 512, 1024, 1536 or 2048 MB)"
     }
   ]
 }

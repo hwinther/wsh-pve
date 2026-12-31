@@ -3639,6 +3639,8 @@ class Ultra2(unittest.TestCase):
         self.assertIn("-machine audiodev=snd0", a)
         self.assertNotIn("pciB", a)
         self.assertIn("-prom-env boot-device=disk cdrom", self.args())
+        self.assertNotIn("-smp", a)
+        self.assertIn("-smp 2", self.args(SMP="2"))
 
     def test_firmware_banner(self):
         self.assertRegex(self.CONSOLE, self.s.FIRMWARE_BANNER)

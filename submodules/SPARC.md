@@ -462,6 +462,11 @@ maintains the patches.
 | `0559-tests-qtest-test-sun4v-ldom-s-virtual-disk-with-a-la` | `sun4v-ldom-test`: `vdisk-label-op` and `vdisk-label-op-nack` for 0558, with the test as the client of the disk's channel; both crash QEMU without it | ours | not in QEMU |
 | `0560-hw-audio-cs4231-no-gaps-in-recordings-while-the-code` | While the CS4231 mixes its output itself (AUX1, LINE or the digital loopback on), a recording had silence in it when the host was busy: the ADC's samples came from the mixer, which follows the time, and the input doesn't. Capture of the inputs now reads the input at its own clock past the mixer, as on the chip, and capture of the mixed source takes every frame the mixer makes. NetBSD leaves AUX1 and LINE on ("Recordings with gaps while the CS4231 mixes") | ours, on `0412` | not in QEMU (on LEMU's CS4231) |
 | `0561-tests-qtest-test-what-the-CS4231-records-of-its-inpu` | qtest `sun4m-cs4231-record-test`, 11 cases: a steady value into the audiodev's input through the D-Bus display, recorded in time and with QEMU held up. Five fail without `0560` | ours | not in QEMU |
+| `0562-target-sparc-say-a-sun4u-interrupt-vector-is-there-a` | An interrupt vector for a sun4u CPU comes from another thread, which said BUSY before it had written the data. A guest that polls the register could read the words of the vector before (up to 100 of 4000 in `ultra2-ivec-test`). Now BUSY comes last. For every sun4u machine | ours | not in QEMU; its `sparc64_cpu_set_ivec_irq()` has the same order |
+| `0563-target-sparc-send-interrupt-vectors-from-one-sun4u-C` | sun4u: a CPU sends an interrupt vector to another one, and `ASI_UPA_CONFIG` has its number. Only on a machine with more than one CPU | [LEMU `1f47182b`](https://github.com/tenox7/lemu/commit/1f47182b93b51a2391a79291d088a4926e3bde93) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0564-target-sparc-never-lose-an-interrupt-vector-to-a-slo` | A vector to a CPU that still holds one waits in a queue of 16 instead of a NACK, which OpenBSD can miss | [LEMU `92dcf87a`](https://github.com/tenox7/lemu/commit/92dcf87a36e30be126011723f1e1c5b754f84734), [LEMU `74fa9ffd`](https://github.com/tenox7/lemu/commit/74fa9ffd9ff108e2091a788301a640827a448e4a) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0565-hw-sparc64-ultra2-a-second-CPU` | `-M ultra2 -smp 2`. One CPU stays the default, with the same saved state as before; no idle halt with two ("The second CPU") | [LEMU `5be8050b`](https://github.com/tenox7/lemu/commit/5be8050b0f6e09e8a6f09c620049ce3aee445c4f), [LEMU `2775be60`](https://github.com/tenox7/lemu/commit/2775be60e3d55af0d17c85fbdc0d16ea3bfceae6) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0566-tests-qtest-test-the-Ultra-2-s-second-CPU-and-its-in` | qtest `ultra2-ivec-test`, 5 cases, and two more in `ultra2-test` | [LEMU `5be8050b`](https://github.com/tenox7/lemu/commit/5be8050b0f6e09e8a6f09c620049ce3aee445c4f), [LEMU `74fa9ffd`](https://github.com/tenox7/lemu/commit/74fa9ffd9ff108e2091a788301a640827a448e4a) ([#150](https://github.com/tenox7/lemu/pull/150)), and ours | not in QEMU (LEMU origin, never proposed there) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -10808,12 +10813,12 @@ Not tested: a live migration between two nodes.
 
 ### The Sun Ultra 2, `-M ultra2` (`wsh/0553`-`0557`, `openbios/cgsix`, 2026-12-29)
 
-LEMU's Ultra 2 with one CPU: a sun4u machine with SBus instead of PCI. Through PVE: "The Sun Ultra 2 through
+LEMU's Ultra 2: a sun4u machine with SBus instead of PCI, with one CPU or two ("The second CPU" below). Through PVE: "The Sun Ultra 2 through
 PVE" below.
 
 | Part | Model |
 | --- | --- |
-| CPU, memory | one UltraSPARC-II at 302 MHz; 512, 1024, 1536 or 2048 MB |
+| CPU, memory | one or two UltraSPARC-II at 302 MHz (`-smp 2`; one is the default); 512, 1024, 1536 or 2048 MB |
 | Bridge | SYSIO: UPA to SBus, IOMMU, streaming buffer, interrupts, two timers (`hw/sparc64/sun4u_sysio.c`) |
 | Disks | FAS366, wide SCSI, IDs 0-15, 7 is the controller; OpenBoot boots `disk` at ID 0 and `cdrom` at ID 6 |
 | Network | the on-board HME, `-net nic,model=sunhme` |
@@ -10827,8 +10832,8 @@ machine does not take it.
 
 **Different from LEMU.**
 
-- One CPU. `-smp 2` ends with `Invalid SMP CPUs 2. The max CPUs supported by machine 'ultra2' is 1`. The second CPU needs the
-  vector queue in `target/sparc`, which every sun4u guest would get.
+- With one CPU nothing of the second is there: the registers and the queue for vectors between CPUs are switched on by the
+  machine when it has two, so one CPU behaves and saves its state as before.
 - No Creator3D and no other SBus cards. The cg6 sits on the board's bus, not in a slot that `-device` can use.
 - The idle halt is ours (`target/sparc/sparc64_idle.c`), as on sun4u. OpenBoot's `ok` prompt still takes a whole core.
 - `system_powerdown` raises the SYSIO's power fail interrupt (`wsh/0556`), as the button does. FreeBSD 12.4
@@ -10865,7 +10870,80 @@ the cg6, OpenBSD, Solaris 2.6 to 8 and 10 (LEMU reports them working), more than
 long run. In OpenBoot `test net` and `probe-scsi` pass; `test floppy` passes with a disk in the drive
 and fails without one.
 
-`tests/qtest/ultra2-test` has 15 cases. They use an empty image as PROM, so no build and no CI needs Sun's.
+`tests/qtest/ultra2-test` has 17 cases, `ultra2-ivec-test` 5. They use an empty image as PROM, so no build and no CI needs Sun's.
+
+### The second CPU of the Ultra 2 (`wsh/0562`-`0566`, 2026-12-30)
+
+`-M ultra2 -smp 2`, in PVE `cores: 2` or `sockets: 2`. The machine has two slots, so a third is refused. The code is LEMU's
+([tenox7/lemu#150](https://github.com/tenox7/lemu/pull/150)); what is ours is named below.
+
+- **The CPU number** is in `ASI_UPA_CONFIG` (0x4a), bits 17-21. OpenBoot and the guests read it to know which CPU they run on.
+- **Vectors between CPUs.** A CPU writes three words and a command to `ASI_INTR_W` (0x77) and reads from 0x48 whether they
+  arrived. The other CPU takes the vector as it takes one from a device.
+- **A queue of 16 vectors per CPU.** On the real machine a CPU that still has a vector refuses the next, and the sender
+  tries again. Under TCG the CPU can be off the host for a long time, and OpenBSD gives up. So a vector waits in the queue,
+  and only a full queue refuses.
+- **OpenBoot's start.** Both CPUs start in the PROM and choose the master through the board's LED register, counting on leaving
+  the reset together. Under TCG they don't, so the register keeps the order that the board's timing gives, as LEMU's
+  does. Without that the machine could stop with no banner.
+- **Ours, `wsh/0562`, for every sun4u machine.** A CPU's receive register said BUSY before the vector's data was written. With
+  the sender in another thread, a reader could get the words of the vector before: up to 102 of 4000 in the new
+  test, in three runs of four. Now the data comes first. Devices send their vectors the same way, also with one CPU.
+- **Ours:** the flag that switches all this on only with two CPUs; a reset that clears the send registers and the queue;
+  no new section in the saved state of one CPU.
+
+**Guests** on Ultra 2 disks with 512 MB (Debian 1024 MB), other jobs on the host at the same time:
+
+| | NetBSD 11.1 | Solaris 9 9/05 | OpenBSD 8.0 (`bsd.mp`) | Debian 13 (7.0.12 `-smp`) |
+| --- | --- | --- | --- | --- |
+| CPUs in the guest | 2 (`hw.ncpu`) | 2 on-line (`psrinfo`) | 2 (`hw.ncpuonline`) | 2 (`nproc`) |
+| Two `awk` jobs at once, against one after the other | 2.1-2.7x | 2.1-2.2x | 1.9x | 2.0x |
+| Two loops of 300 `expr` processes, the same | 1.6-1.8x | 1.7-1.8x | 1.3-1.4x | 1.4x |
+| Idle, of one host core | 201% | 201% | 201% | 200% |
+| Load test | 30 min, 917 rounds, no wrong result | 30 min, 366 rounds, no wrong result | 10 min, 108 rounds, no wrong result | 10 min, 91 rounds, no wrong result |
+| Moved under load, both ways of PVE | 2 RAM snapshots, 2 live migrations | the same | 1 and 1 | 1 and 1 |
+| Slowest answer on the console | 0.4 s | 0.6 s | 27 s, once, after a snapshot (below) | 0.7 s |
+
+More than 2x is noise from the other jobs. The load test runs three shells at once: `awk`, the guest's programs through `gzip` and
+back, a 4 MB file over the network, a file written, synced and read back, and 40 `expr`. Every result is compared.
+The lab runs the same with `sparc64-smp.py` (`smp-ultra2` in `e2e/sparc/matrix.py`).
+
+**Starts.** 60 resets up to the boot loader and 14 full boots with two CPUs (NetBSD, Solaris 9), each with both CPUs in the guest: none failed.
+
+**With two CPUs an idle guest keeps two host cores busy.** The idle halt is off then: a CPU could halt just when the other gives
+it work, which `sparc64_idle.c` doesn't look at. So take the second CPU only for a guest that has parallel work.
+The halt for two CPUs is open work (`ROADMAP.md`).
+
+**One CPU, before and after.** RAM snapshots go from 11.1.3-7+wsh20 to this series and back, on sun4u and the Ultra 2, and the new
+sections are not in them. One guest was moved between the two builds up to 20 times and timed after each move. The table has QEMU's CPU
+time with this series against before, with the host's other load taken out by a linear fit, and its standard error:
+
+| | `awk` | loop of `expr` |
+| --- | --- | --- |
+| Ultra 2, NetBSD 11.1 | -0.1% (2.6) | -2.6% (3.9) |
+| Ultra 2, Solaris 9 | -2.1% (1.4) | -1.5% (2.6) |
+| sun4u, Solaris 9 (9 turns) | -1.5% (5.5) | -3.3% (2.0) |
+| sun4u, Debian 13, turns on a quiet host only (medians) | -0.7% | +4.0% |
+
+Debian's fit over all turns says +8.1% (3.1) for `awk`; those turns ran on a nearly full host, where a straight line fits badly, so a
+small loss there is not ruled out. On sun4u NetBSD 11.1's best times were +2.6% and -2.6%. The idle use is the same within 1.5 points.
+
+**A RAM snapshot can lose a SCSI command, with one CPU as well.** OpenBSD under disk load, 30 snapshots each: in 4 of 30 its driver
+said `sd0(esp0:0:0): timed out`, reset the bus and went on after 57 s, with one CPU on 11.1.3-7+wsh20 and with two on this
+series. No data was wrong. The likely cause, from the code: `vmstate_esp` saves that data is ready but not where it is (`async_buf`,
+`async_len`), and nothing gives it back after the load. Open work (`ROADMAP.md`).
+
+**Linux's clock can be a few percent slow on the Ultra 2, with one CPU as well.** OpenBoot measures the CPU's clock when it starts. The
+model runs at 300 MHz, but on a busy host OpenBoot finds more, in 20 resets each: 302 to 328 MHz (median 313) with one CPU on
+11.1.3-7+wsh20, 302 to 339 (313) with one on this series, 303 to 347 (318) with two. Linux counts its time with that number (309 MHz:
+2.8% slow, measured). NetBSD and Solaris kept time within 0.3% where OpenBoot had found 303 MHz, so they don't seem to use it. OpenBSD was
+0.3-0.7% slow at 302 MHz, so it may; not tested with a higher number. Open work (`ROADMAP.md`).
+
+**Debian's `-smp` kernel never idles, with one CPU as well:** 100% of a host core with one CPU, on 11.1.3-7+wsh20 and on this series.
+The idle halt does not take effect with it; why was not looked into. The normal kernel does idle (12-13% on sun4u). Open work (`ROADMAP.md`).
+
+**Not tested:** FreeBSD, Solaris 2.6 to 8 and 10 and Linux before 7.0 with two CPUs, X on the cg6 with two CPUs, a real node.
+
 
 ### The Sun Ultra 2 through PVE (qemu-server, pve-manager, 2026-12-29)
 
@@ -10875,14 +10953,14 @@ and fails without one.
 | Setting | Takes |
 | --- | --- |
 | `bios` | `ultra2-obp-3.25.bin` only, also when unset |
-| CPU, memory | one CPU; 512, 1024, 1536 or 2048 MB (1024 in the wizard) |
+| CPU, memory | one or two CPUs, `sockets` x `cores` (one by default); 512, 1024, 1536 or 2048 MB (1024 in the wizard) |
 | Disks, CD-ROMs | `scsi0` to `scsi15`, `scsiN` is SCSI ID N; not `scsi7`, the controller. Disk on `scsi0`, CD on `scsi6` in the wizard |
 | `net0` | one `sunhme` |
 | `vga` | `cg6` (default), `serial0`, `none` |
 | `audio0` | `device=cs4231`, with the drivers of the other Sun machines |
 | Other | `serial0`, `serial1`, one floppy drive (`floppy0`) |
 
-Everything else is refused on create, change and start, with a message that names what the machine takes: more CPUs, `cpu`,
+Everything else is refused on create, change and start, with a message that names what the machine takes: more than two CPUs, `vcpus` below the number of CPUs, `cpu`,
 other memory sizes, displays and NICs, IDE, SATA and VirtIO disks, USB, PCI, RNG, virtiofs, watchdog, NUMA, balloon,
 CPU and memory hotplug, cloud-init, the guest agent, EFI and TPM disks. The machine of a VM can't be changed to or from
 `ultra2`. sun4u, sun4v-ldom and all other machines get the same command lines as before (qemu-server's
