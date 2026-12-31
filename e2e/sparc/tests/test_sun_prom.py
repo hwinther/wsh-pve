@@ -164,6 +164,28 @@ class Keyboard(unittest.TestCase):
 
 
 class Cpus(unittest.TestCase):
+    def test_prompt_with_several_cpus(self):
+        """The prompt names the CPU (`<#0> ok`): after a Stop-A, and when the network boot fails by itself."""
+        post = SS20_POST.replace("1 X", "4 X") + NET_BOOT
+        for text, stop, keys in ((RARP, "\nType  help  for more information\n<#0> ok ", [("stop", "a")]),
+                                 (LOOPBACK_FAIL.replace("ok ", "<#0> ok "), "", [])):
+            with self.subTest(keys=keys):
+                m = PromConsole(post + text, on_stop=stop, on_type="\n<#0> ok ")
+                _sparc32.prom_boot(m, ss_vars(MACHINE="SS-20", BIOS="ss20_v2.25_rom"), "disk")
+                self.assertEqual(m.keys, keys)
+                self.assertEqual(m.typed, ["ttya io\r"])
+                self.assertEqual(m.sent, ["boot disk\r"])
+
+    def test_power_off_with_several_cpus(self):
+        """`init 5` can end on another CPU: its number is in the prompt."""
+        for prompt in ("ok ", "<#0> ok ", "<#3> ok "):
+            with self.subTest(prompt=prompt):
+                m = PromConsole("Program terminated\nType  help  for more information\n" + prompt)
+                m.stopped = False
+                m.stop = lambda m=m: setattr(m, "stopped", True)
+                _sparc32.power_off(m, "init 5")
+                self.assertTrue(m.stopped)
+
     def test_banner_list(self):
         """After prom_boot; the MP banner as real machines print it, and LEMU master's one CPU of four."""
         for text, n in ((SS20_POST.replace("1 X", "4 X"), 4), ("SPARCstation 10 (1 X SuperSPARC-II), No Keyboard\n", 1)):
