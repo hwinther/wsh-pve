@@ -31,7 +31,10 @@ TARGETS: per target
   disk       bus (the profile's first disk), size in GiB, label: "sun" = a Sun (SMI) label with the
              geometry in `geometry` (the Solaris installers list only labelled disks), None = blank.
              A Sun-labelled disk made by sun_disk() also has `sizes`: the DISKS (by name) this target
-             was tested with, the first the default (`lab.py install --disk-size` takes only these)
+             was tested with, the first the default. `free` (one of FREE_*): --disk-size also takes any
+             whole number of GiB from the default image's size to `max`; `why` is the limit's reason, `blank`
+             how the driver lays out a disk that the installer labels itself (sunlabel.installer_mib).
+             Without `free`, `lab.py install --disk-size` takes the tested sizes only
   media      [{name, drive, ...}]: the media in MEDIA, each with the drive it goes into at the start
              (`at: "start"`, default) or, for multi-volume installs, `at: <regex>`: inserted into
              `drive` when the installer's console shows that prompt (install.MediaSwapper), or `at: "scenario"`:
@@ -541,16 +544,22 @@ DISKS = {
     "9G": {"size": 8, "geometry": QEMU8G, "template": "sparc-Qemu9G.raw.template.xz"},
 }
 
+# How far --disk-size goes where any size is taken (README.md, "Free disk sizes", has the sources).
+FREE_SCSI = {"max": 1023, "why": "a Sun label and ufs end at 1 TB"}
+FREE_VDISK = {**FREE_SCSI, "blank": "vdisk"}
+FREE_IDE = {"max": 127, "why": "Solaris's IDE driver has 28-bit block numbers, 128 GiB", "blank": "ide"}
+FREE_IDE_SOL7 = {"max": 31, "why": "Solaris 7 takes IDE disks up to 32 GB"}
+
 # SUN2.9G with slice g cut to 1000 cylinders (1015 MiB): SunOS 4 file systems stop at 2 GB, and
 # suninstall's Quick install with "preserve the data partitions" newfs's a and g as the label has them
 # (a: / 95 MB, b: swap 190 MB, g: /usr). The rest of the disk is left unused.
 SUN29G_SUNOS4 = {**SUN29G, "parts": SUN29G["parts"][:6] + [(4, 0, 282, 1000 * 21 * 99)] + SUN29G["parts"][7:]}
 
 
-def sun_disk(*sizes, bus="scsi3"):
-    """A Sun-labelled first disk tested with these DISKS (the first is the default)."""
+def sun_disk(*sizes, bus="scsi3", free=None):
+    """A Sun-labelled first disk tested with these DISKS (the first is the default); `free`: other sizes too."""
     return {"bus": bus, "label": "sun", "size": DISKS[sizes[0]]["size"], "geometry": DISKS[sizes[0]]["geometry"],
-            "sizes": list(sizes)}
+            "sizes": list(sizes), **({"free": free} if free else {})}
 
 
 SPARC32 = {"arch": "sparc", "bios": "openbios-sparc32", "ostype": "solaris", "net0": "lance",
@@ -923,7 +932,7 @@ TARGETS = {
         "title": "Solaris 7 3/99 End User on a SPARCstation 5 (OpenBIOS)",
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-5", "memory": 256},
-        "disk": sun_disk("3G", "9G"),  # 9G: tested 2026-11-18 (README.md, "Disk sizes")
+        "disk": sun_disk("3G", "9G", free=FREE_SCSI),  # 9G: tested 2026-11-18 (README.md, "Disk sizes")
         "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "Sol7.399InstallationSparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
@@ -940,7 +949,7 @@ TARGETS = {
         "title": "Solaris 7 3/99 End User on a SPARCstation 20 (OpenBIOS, one CPU)",
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-20", "memory": 512},
-        "disk": sun_disk("3G", "9G"),  # 9G: tested 2026-11-18 (README.md, "Disk sizes")
+        "disk": sun_disk("3G", "9G", free=FREE_SCSI),  # 9G: tested 2026-11-18 (README.md, "Disk sizes")
         "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "Sol7.399InstallationSparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
@@ -957,7 +966,7 @@ TARGETS = {
         "title": "Solaris 7 3/99 End User on a SPARCstation 10 (OpenBIOS, one CPU)",
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-10", "memory": 512},
-        "disk": sun_disk("3G"),
+        "disk": sun_disk("3G", free=FREE_SCSI),
         "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "Sol7.399InstallationSparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
@@ -986,7 +995,7 @@ TARGETS = {
                     # drops: stop at the prompt instead and boot it by path (install.set_prom_env)
                     "prom_env": {"auto-boot?": "false"}},
         "profile": {**SPARC32, "machine": "SS-20", "memory": 512},
-        "disk": sun_disk("9G"),
+        "disk": sun_disk("9G", free=FREE_SCSI),
         "layout": {**SOL8_LAYOUT, **SUN4M},
         "media": [{"name": "sun-solaris-8-0101-installation-sparc.iso", "drive": "scsi6"},
                   {"name": "sun-solaris-8-0101-software-cd1-sparc.iso", "drive": "scsi6", "at": "scenario"},
@@ -1007,7 +1016,7 @@ TARGETS = {
         "install": {"scenario": "solaris-webstart-serial.py", "vars": {"TIMEZONE": "MET", "SOFTWARE": "4"},
                     "timeout": 7200, "root_password": True, "prom_env": {"auto-boot?": "false"}},
         "profile": {**SPARC32, "machine": "SS-20", "memory": 512},
-        "disk": sun_disk("9G"),
+        "disk": sun_disk("9G", free=FREE_SCSI),
         "layout": {**SOL9_LAYOUT, **SUN4M},
         "media": [{"name": "SOL_9_SPARC_DVD.iso", "drive": "scsi6"}],
         "boot": "scsi3",
@@ -1026,7 +1035,7 @@ TARGETS = {
         "install": {"scenario": "solaris-webstart-serial.py", "vars": {"TIMEZONE": "MET", "SOFTWARE": "2"},
                     "timeout": 7200, "root_password": True, "prom_env": {"auto-boot?": "false"}},
         "profile": {**SPARC32, "machine": "SS-5", "memory": 256},
-        "disk": sun_disk("9G"),
+        "disk": sun_disk("9G", free=FREE_SCSI),
         "layout": {**SOL8_LAYOUT, **SUN4M},
         "media": [{"name": "Sol8.0202.Sparc.iso", "drive": "scsi6"},
                   {"name": "Sol8.0202.Sparc-Software_1of2.iso", "drive": "scsi6", "at": "scenario"},
@@ -1047,7 +1056,7 @@ TARGETS = {
         "install": {"scenario": "solaris-webstart-serial.py", "vars": {"TIMEZONE": "MET", "SOFTWARE": "2"},
                     "timeout": 7200, "root_password": True},
         "profile": {**SPARC32, "machine": "SS-5", "bios": "ss5.bin", "memory": 256},
-        "disk": sun_disk("9G"),
+        "disk": sun_disk("9G", free=FREE_SCSI),
         "layout": {**SOL8_LAYOUT, **SUN4M},
         "media": [{"name": "Sol8.0202.Sparc.iso", "drive": "scsi6"},
                   {"name": "Sol8.0202.Sparc-Software_1of2.iso", "drive": "scsi6", "at": "scenario"},
@@ -1070,7 +1079,7 @@ TARGETS = {
         "install": {"scenario": "solaris-webstart-serial.py", "vars": {"TIMEZONE": "MET", "SOFTWARE": "4"},
                     "timeout": 7200, "root_password": True, "prom_env": {"auto-boot?": "false"}},
         "profile": {**SPARC32, "machine": "SS-5", "memory": 256},
-        "disk": sun_disk("9G"),
+        "disk": sun_disk("9G", free=FREE_SCSI),
         "layout": {**SOL9_LAYOUT, **SUN4M},
         "media": [{"name": "solaris-2.9-sparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
@@ -1235,7 +1244,7 @@ TARGETS = {
         "profile": {"arch": "sparc64", "machine": "sun4u", "bios": "openbios-sparc64", "memory": 1024,
                     "ostype": "solaris", "net0": "sunhme", "serial0": "socket", "vga": "serial0"},
         # a blank image: the installer labels it (a plain image, not one of DISKS)
-        "disk": {"bus": "ide0", "size": 16, "label": None},
+        "disk": {"bus": "ide0", "size": 16, "label": None, "free": FREE_IDE},
         "device": "c0t0d0",  # the IDE disk as Solaris names it (the check's prtvtoc)
         "layout": SOL10_LAYOUT,
         "media": [{"name": "sol-10-u11-ga-sparc-dvd.iso", "drive": "ide2"}],
@@ -1282,7 +1291,7 @@ TARGETS = {
         "method": "scripted",
         "profile": {"arch": "sparc64", "machine": "sun4v-ldom", "memory": 2048, "cores": 2,
                     "ostype": "solaris", "net0": "vnet", "serial0": "socket", "vga": "serial0"},
-        "disk": {"bus": "scsi0", "size": 16, "label": None},  # a blank image: the installer labels it
+        "disk": {"bus": "scsi0", "size": 16, "label": None, "free": FREE_VDISK},  # a blank image: the installer labels it
         "device": "c0d0",  # the virtual disk as Solaris names it (vdc0)
         "layout": {**SOL10_LAYOUT, "disk": 16308},  # its label: 453 cylinders of 36 MB
         "media": [{"name": "sol-10-u11-ga-sparc-dvd.iso", "drive": "scsi1"}],
@@ -1327,7 +1336,7 @@ TARGETS = {
         "firstboot": {**SOLARIS_SCRIPTED["firstboot"], "timeout": 3600},
         "check": {**SOLARIS_SCRIPTED["check"], "timeout": 2400},
         "profile": {**SUN4U_SOLARIS},
-        "disk": {"bus": "ide0", "size": 8, "label": None},  # a blank image: Web Start labels it
+        "disk": {"bus": "ide0", "size": 8, "label": None, "free": FREE_IDE},  # a blank image: Web Start labels it
         "device": "c0t0d0",
         "layout": SOL9_LAYOUT,
         "media": [{"name": "solaris-2.9-sparc.iso", "drive": "ide2"}],
@@ -1357,7 +1366,7 @@ TARGETS = {
         "firstboot": {**SOLARIS_SCRIPTED["firstboot"], "timeout": 3600},
         "check": {**SOLARIS_SCRIPTED["check"], "timeout": 2400},
         "profile": {**SUN4U_SOLARIS},
-        "disk": {"bus": "ide0", "size": 8, "label": None},  # the Installation CD labels it
+        "disk": {"bus": "ide0", "size": 8, "label": None, "free": FREE_IDE},  # the Installation CD labels it
         "device": "c0t0d0",
         "layout": SOL8_LAYOUT,
         "media": [{"name": "Sol8.0202.Sparc.iso", "drive": "ide2"},
@@ -1394,7 +1403,7 @@ TARGETS = {
         # 2048 MB: with 1024 the kernel panicked twice in two installs as the package copy began
         # (`segkp_badop`; a BAD TRAP type 0x31 in pkginstall)
         "profile": {**SUN4U_SOLARIS, "memory": 2048},
-        "disk": sun_disk("3G", bus="ide0"),
+        "disk": sun_disk("3G", bus="ide0", free=FREE_IDE_SOL7),
         "device": "c0t0d0",
         "layout": SOL7_LAYOUT,
         "media": [{"name": "Sol7.399InstallationSparc.iso", "drive": "ide2"}],
@@ -1652,7 +1661,7 @@ TARGETS = {
         "profile": {**ULTRA2, "ostype": "solaris"},
         # Sun-labelled, as on sun4m: Web Start says "No Disks found." to a blank SCSI disk (a blank IDE
         # disk, as sol9-sun4u's, it labels itself)
-        "disk": {**sun_disk("9G"), "bus": "scsi0"},
+        "disk": sun_disk("9G", bus="scsi0", free=FREE_SCSI),
         "device": "c0t0d0",
         "layout": SOL9_LAYOUT,
         "media": [{"name": "solaris-2.9-sparc.iso", "drive": "scsi6"}],
@@ -2031,6 +2040,9 @@ def problems():
                 out.append(f"{name}: disk sizes {disk['sizes']} aren't all in DISKS")
             elif (disk["size"], disk["geometry"]) != (DISKS[disk["sizes"][0]]["size"], DISKS[disk["sizes"][0]]["geometry"]):
                 out.append(f"{name}: the disk isn't its default size {disk['sizes'][0]}")
+        if "free" in disk and (not disk["size"] < disk["free"]["max"] <= 1023 or not disk["free"].get("why")
+                               or (disk.get("label") != "sun") != ("blank" in disk["free"])):
+            out.append(f"{name}: free disk sizes: max (GiB), why, and blank for a disk without a label")
     for dname, d in DISKS.items():
         g = d["geometry"]
         if (g["ncyl"] + g["acyl"]) * g["heads"] * g["sectors"] * 512 > d["size"] << 30:

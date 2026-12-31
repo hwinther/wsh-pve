@@ -53,6 +53,38 @@ def data_geometry(size_gib):
             "parts": [(4, 0, 0, blocks), (0, 0, 0, 0), (5, 1, 0, blocks)] + [(0, 0, 0, 0)] * 5}
 
 
+def disk_geometry(size_gib):
+    """A label for a first disk of any size (`lab.py install --disk-size 100G`), 1-1023 GiB; it covers the
+    whole image. The label counts cylinders in 16 bits and Solaris counts 512-byte blocks in 31 (1 TB).
+    Cylinders are 1 MiB up to 32 GiB, then 2, 4 and 8 MiB so that there are 32768 at most, as far as 256 GiB;
+    above that 8 and 16 MiB with up to 65535. Sun's own disks had the like: SUN146G 14089 cylinders of 9.9
+    MiB, SUN300G 46875 of 6.1 MiB. A power of two, so that ufs loses nothing to rounding. The slices are the
+    kind `format` writes (and the templates have): root and swap of 128 MB, backup, usr; the installer
+    replaces them."""
+    if not 1 <= size_gib <= 1023:
+        raise ValueError("a Sun label is for 1-1023 GiB here (Solaris's limit is 1 TB)")
+    total = size_gib << 10
+    cyl_mib = next((c for c in (1, 2, 4, 8) if total // c <= 32768), 8 if total // 8 <= 65535 else 16)
+    heads, sectors = {1: (16, 128), 2: (32, 128), 4: (64, 128), 8: (64, 256), 16: (128, 256)}[cyl_mib]
+    ncyl, cyl, small = total // cyl_mib - 2, cyl_mib << 11, 128 // cyl_mib
+    return {"name": f"WSH{size_gib}G", "ncyl": ncyl, "acyl": 2, "heads": heads, "sectors": sectors,
+            "parts": [(2, 0, 0, small * cyl), (3, 1, small, small * cyl), (5, 1, 0, ncyl * cyl), (0, 0, 0, 0),
+                      (0, 0, 0, 0), (0, 0, 0, 0), (4, 0, 2 * small, (ncyl - 2 * small) * cyl), (0, 0, 0, 0)]}
+
+
+# The largest IDE disk (sectors) whose cylinders Solaris counts with 63 sectors a track: 65535 x 16 x 63
+IDE_63 = 65535 * 16 * 63
+
+
+def installer_mib(size_gib, kind):
+    """MiB for slices on a blank image of `size_gib` that the installer labels itself, with the geometry the
+    disk's driver suggests. `kind` "ide": Solaris's dad driver, 16 heads and 63 sectors, above 31.5 GiB 255
+    sectors; "vdisk": sun4v-ldom's virtual disk server, 96 heads and 768 sectors (8 GiB and more)."""
+    blocks = size_gib << 21
+    cyl = {"ide": 16 * (255 if blocks > IDE_63 else 63), "vdisk": 96 * 768}[kind]
+    return (blocks // cyl - 2) * cyl >> 11
+
+
 def linux_slices(geometry, swap_mib):
     """`geometry` with slices for Linux instead of its own: a = Linux native (id 0x83) from cylinder 0,
     b = Linux swap (0x82) in the last cylinders (`swap_mib` MiB, rounded down), c = the whole disk, as
@@ -89,6 +121,7 @@ def write_disk(path, size_gib, geometry=None):
 
 def main(argv):
     """sunlabel.py disk 3G|9G IMAGE    the install targets' disk (the template's image, sparse)
+    sunlabel.py disk 100G IMAGE      the same at another size, 1G-1023G (sparse: a few KB on the host)
     sunlabel.py data GIB IMAGE       a data disk of 1-32 GiB (slice 0 = the disk: newfs, no format)"""
     import targets  # next to this file (the wsh-lab package: /usr/share/wsh-lab)
 
@@ -96,11 +129,18 @@ def main(argv):
         raise SystemExit(main.__doc__)
     kind, size, path = argv
     if kind == "disk":
-        if size not in targets.DISKS:
-            raise SystemExit(f"disk sizes: {', '.join(targets.DISKS)}")
-        d = targets.DISKS[size]
-        write_disk(path, d["size"], d["geometry"])
-        print(f"{path}: {d['size']} GiB, {d['geometry']['name']} label (= {d['template']})")
+        if size in targets.DISKS:
+            d = targets.DISKS[size]
+            write_disk(path, d["size"], d["geometry"])
+            print(f"{path}: {d['size']} GiB, {d['geometry']['name']} label (= {d['template']})")
+            return
+        try:
+            gib = int(size.removesuffix("G"))
+            g = disk_geometry(gib)
+        except ValueError as e:
+            raise SystemExit(f"disk sizes: {', '.join(targets.DISKS)} or a number of GiB like 100G ({e})")
+        write_disk(path, gib, g)
+        print(f"{path}: {gib} GiB, {g['name']} label")
     else:
         try:
             gib = int(size)

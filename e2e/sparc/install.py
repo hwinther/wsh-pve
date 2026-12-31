@@ -2,7 +2,7 @@
 
     lab.py install sol26-ss5 --vmid 120 [--storage local] [--media-storage local] [--bridge vmbr0]
         [--name NAME] [--root-password PW] [--user NAME [--user-password PW]] [--hostname H] [--ip A]
-        [--disk-size 3G|9G] [--layout NAME=SIZE,...|single] [--data-disk GIB [--data-mount /data|/usr/local]]
+        [--disk-size 3G|9G|100G] [--layout NAME=SIZE,...|single] [--data-disk GIB [--data-mount /data|/usr/local]]
         [--post-install BUNDLE [--local-env]] [--packages PKG[,PKG...]] [--vga cg3|tcx|cg6|cg14|ati [--dbus-display]]
         [--script FILE [--script FILE ...] [--script-timeout S]]
         [--check [--export DIR]] [--template] [--keep-on-failure] [--allow-untested-media] [--timeout S] [--out DIR]
@@ -34,6 +34,7 @@ that disk (`import-from`: the stored disk is only read), boots it through PVE, r
 (the --check boot: login, marker, state) and destroys the VM: minutes instead of the install's hours.
 """
 import datetime
+import errno
 import hashlib
 import ipaddress
 import json
@@ -335,15 +336,33 @@ def vm_exists(vmid):
 
 def disk_choice(t, name):
     """The target's first disk at --disk-size `name` (None: its default): t["disk"] with the size and
-    label of targets.DISKS[name] and "name". Only the sizes the target was tested with (its "sizes")."""
+    label of targets.DISKS[name] and "name". The sizes the target was tested with (its "sizes"), and with
+    "free" any other number of GiB up to its limit: then "free_size" is True, and a Sun-labelled disk has a
+    label for that size (sunlabel.disk_geometry)."""
     disk = dict(t["disk"])
-    sizes = disk.get("sizes") or []
-    if name is None:
-        return {**disk, "name": sizes[0] if sizes else f"{disk['size']}G"}
-    if name not in sizes:
+    sizes, free = disk.get("sizes") or [], disk.get("free")
+    default = sizes[0] if sizes else f"{disk['size']}G"
+    if name in (None, default):
+        return {**disk, "name": default}
+    labelled = disk.get("label") == "sun"
+    if name in sizes or (free and labelled and name in targets.DISKS and targets.DISKS[name]["size"] >= disk["size"]):
+        return {**disk, "size": targets.DISKS[name]["size"], "geometry": targets.DISKS[name]["geometry"], "name": name}
+    title = t.get("title", "this target")
+    if not free:
         tested = f"tested with {', '.join(sizes)}" if sizes else "tested with its one disk only"
-        raise SystemExit(f"--disk-size {name}: {t.get('title', 'this target')} is {tested}")
-    return {**disk, "size": targets.DISKS[name]["size"], "geometry": targets.DISKS[name]["geometry"], "name": name}
+        raise SystemExit(f"--disk-size {name}: {title} is {tested}")
+    m = re.fullmatch(r"(\d{1,6})G", name, re.I)
+    if not m:
+        raise SystemExit(f"--disk-size {name}: a size is a whole number of GiB, like 100G")
+    size = int(m[1])
+    if size < disk["size"]:
+        raise SystemExit(f"--disk-size {name}: {title} needs {disk['size']}G or more")
+    if size > free["max"]:
+        raise SystemExit(f"--disk-size {name}: {title} takes {free['max']}G at most ({free['why']})")
+    if size == disk["size"] and not labelled:
+        return {**disk, "name": default}
+    return {**disk, "size": size, "name": f"{size}G", "free_size": True,
+            **({"geometry": sunlabel.disk_geometry(size)} if labelled else {})}
 
 
 def disk_mib(disk):
@@ -352,6 +371,8 @@ def disk_mib(disk):
     g = disk.get("geometry")
     if g:
         return g["ncyl"] * g["heads"] * g["sectors"] >> 11
+    if disk.get("free_size"):
+        return sunlabel.installer_mib(disk["size"], disk["free"]["blank"])
     return (disk["size"] << 10) - 2
 
 
@@ -365,13 +386,76 @@ def layout_choice(t, a, disk):
         have = ", ".join(n for n, x in targets.TARGETS.items() if x.get("layout"))
         raise SystemExit(f"--layout: {a.target} always gets its installer's automatic layout (targets that take one: {have})")
     try:
-        layout = disk_layout.plan(given, t["layout"], t["layout"].get("disk") or disk_mib(disk))
+        mib = disk_mib(disk) if disk.get("free_size") else t["layout"].get("disk") or disk_mib(disk)
+        layout = disk_layout.plan(given, t["layout"], mib)
     except disk_layout.LayoutError as e:
         raise SystemExit(f"--layout: {e}")
     mount = data_mount(a) if getattr(a, "data_disk", None) else None
     if mount in layout:
         raise SystemExit(f"--layout: {mount} is where --data-disk is mounted")
     return layout
+
+
+# --- the room a --disk-size takes on the node (free sizes only) ------------------------------------
+# File storages: PVE makes a sparse raw file (or a thin qcow2) unless the storage has preallocation=full/falloc
+FILE_STORAGES = ("dir", "nfs", "cifs", "cephfs", "btrfs", "glusterfs")
+
+
+def storage_thick(conf):
+    """Why a storage (its configuration: `pvesh get /storage/<id>`) sets a whole disk aside when it is made,
+    or None when a disk takes only what the guest writes."""
+    kind = conf.get("type")
+    if kind in ("rbd", "lvmthin"):
+        return None
+    if kind in FILE_STORAGES:
+        mode = conf.get("preallocation")
+        return f"it has preallocation={mode}" if mode in ("falloc", "full") else None
+    if kind in ("zfspool", "zfs"):
+        return None if str(conf.get("sparse", 0)) == "1" else "ZFS without the storage's `sparse` option (Thin provision)"
+    return "LVM without a thin pool" if kind == "lvm" else f"storage type {kind}"
+
+
+def written_mib(t, size_gib):
+    """About what a Solaris install leaves on the host of a disk of `size_gib`, in MiB: the software (with
+    0.5 GB for swap and logs) and 2% of the disk, for the inode tables that newfs writes all over it (ufs has
+    an inode of 128 bytes for every 8 KB: 1.6%; measured in README.md, "Free disk sizes")."""
+    return sum(t["layout"]["min"].values()) + 512 + (size_gib << 10) // 50
+
+
+def check_space(t, a, size_gib, log):
+    """Before the VM is made: whether --storage has room for a disk of a free size. A thin one needs what
+    the install writes, a thick one all of it."""
+    conf = pvesh_get(f"/storage/{a.storage}")
+    free = int(pvesh_get(f"/nodes/{node()}/storage/{a.storage}/status").get("avail") or 0) >> 20
+    thick, writes = storage_thick(conf), written_mib(t, size_gib)
+    need = size_gib << 10 if thick else writes
+    if free < need:
+        what = (f"takes a {size_gib}G disk in full ({thick})" if thick else
+                f"needs about {need / 1024:.1f} GiB for this install")
+        raise InstallFailed(f"storage {a.storage} {what} and has {free / 1024:.1f} GiB free"
+                            + ("; use a storage with thin disks (a directory, LVM-thin, ZFS with `sparse`, Ceph)"
+                               if thick else ""))
+    if thick:
+        log(f"WARNING: storage {a.storage} sets the whole {size_gib}G aside now: {thick}")
+    else:
+        log(f"storage {a.storage}: thin disk, {free / 1024:.1f} GiB free; the install writes about"
+            f" {writes / 1024:.1f} GiB, and the disk can grow to {size_gib} GiB as the guest fills it")
+
+
+def allocated(vmid, bus):
+    """(virtual, allocated) bytes of the VM's disk where it is a file on the node, else None."""
+    path = vm_disk_path(vmid, bus)
+    if not os.path.isfile(path):
+        return None
+    st = os.stat(path)
+    return st.st_size, st.st_blocks * 512
+
+
+def log_allocated(job, when):
+    """For a free size: the disk's allocation in the log."""
+    use = allocated(job.a.vmid, job.disk["bus"]) if job.disk.get("free_size") else None
+    if use:
+        job.log(f"disk {when}: {use[1] / 2**30:.2f} GiB used on the host, {job.disk['size']} GiB in the guest")
 
 
 def data_disk_bus(t):
@@ -771,8 +855,12 @@ def export_problems(a):
     out += [f"--export stores the target's default install, not one with {opt} (the boot test logs in with"
             f" the default password and checks the first disk only)" for key, opt in EXPORT_REFUSED.items()
             if getattr(a, key, None)]
+    t = targets.TARGETS.get(a.target, {})
+    disk = disk_choice(t, getattr(a, "disk_size", None)) if t.get("disk", {}).get("free") else {}
     if not os.path.isdir(a.export):
         out.append(f"--export {a.export}: no such directory")
+    elif disk.get("free_size") and shutil.disk_usage(a.export).free >> 20 < written_mib(t, disk["size"]):
+        out.append(f"--export {a.export}: not enough room; the disk takes about {written_mib(t, disk['size']) / 1024:.1f} GiB")
     elif not os.access(a.export, os.W_OK):
         out.append(f"--export {a.export}: not writable")
     else:
@@ -783,20 +871,38 @@ def export_problems(a):
     return out
 
 
-def sparse_copy(src, dest, block=1 << 20):
-    """Copy src to dest leaving holes where src has all-zero blocks (the disk images are sparse), then
-    fsync dest."""
+def next_data(fd, at):
+    """Where the next data of an open file is, from `at` on: past a hole (None: only a hole is left). `at`
+    itself where the system can't tell (a block device)."""
+    try:
+        return os.lseek(fd, at, os.SEEK_DATA)
+    except OSError as e:
+        return None if e.errno == errno.ENXIO else at
+
+
+def sparse_copy(src, dest, block=1 << 20, hole=1 << 16):
+    """Copy src to dest leaving holes where src has none or all-zero data (the disk images are sparse), then
+    fsync dest. src's holes are skipped, not read. `hole`: the smallest one made: newfs writes a little every
+    50 MB or less, which with 1 MiB took twice the room on a large disk."""
     zero = bytes(block)
     with open(src, "rb") as fi, open(dest, "wb") as fo:
-        while True:
-            chunk = fi.read(block)
+        fd = fi.fileno()  # pread: next_data() moves the file's position
+        size, at = os.lseek(fd, 0, os.SEEK_END), 0
+        while at < size:
+            data = next_data(fd, at)
+            if data is None:
+                break
+            at = data - data % hole
+            chunk = os.pread(fd, block, at)
             if not chunk:
                 break
-            if chunk == zero[:len(chunk)]:
-                fo.seek(len(chunk), os.SEEK_CUR)
-            else:
-                fo.write(chunk)
-        fo.truncate()
+            for i in range(0, len(chunk), hole) if chunk != zero[:len(chunk)] else ():
+                part = chunk[i:i + hole]
+                if part != zero[:len(part)]:
+                    fo.seek(at + i)
+                    fo.write(part)
+            at += len(chunk)
+        fo.truncate(size)
         fo.flush()
         os.fsync(fo.fileno())
 
@@ -858,6 +964,15 @@ def export_disk(job):
     return raw
 
 
+def stored_size(t, meta):
+    """The --disk-size of a stored disk where that was a free one (its sidecar's "disk_size"), else None."""
+    try:
+        disk = disk_choice(t, meta.get("disk_size"))
+    except SystemExit:
+        return None
+    return disk["name"] if disk.get("free_size") else None
+
+
 def boot_test_vm_params(t, a, disk_file):
     """The VM of a boot test: the target's profile as `install` leaves it (the media drives empty, the
     boot order on the disk), the disk imported from a copy of the stored disk."""
@@ -905,8 +1020,8 @@ def cmd_boot_test(a):
     os.makedirs(a.out, exist_ok=True)
     # the defaults of `install` (the stored disk is the target's default install: export_problems)
     for k, val in dict(root_password=None, user_password=None, user=None, hostname=meta.get("hostname"), ip=None,
-                       netmask=None, gateway=None, dns=None, domain=None, vlan=None, apt_proxy=None, disk_size=None,
-                       layout=None, data_disk=None, data_mount=None, post_install=None, local_env=False, keyboard=None,
+                       netmask=None, gateway=None, dns=None, domain=None, vlan=None, apt_proxy=None,
+                       disk_size=stored_size(t, meta), layout=None, data_disk=None, data_mount=None, post_install=None, local_env=False, keyboard=None,
                        timeout=None, packages=None, vga=None, dbus_display=False, script=None,
                        script_timeout=None).items():
         setattr(a, k, getattr(a, k, val))
@@ -919,6 +1034,8 @@ def cmd_boot_test(a):
         if vm_exists(a.vmid):
             raise InstallFailed(f"VM {a.vmid} exists already: lab.py boot-test never overwrites a VM")
         check_prom(a.target)
+        if job.disk.get("free_size"):
+            check_space(t, a, job.disk["size"], job.log)
         params = boot_test_vm_params(t, a, os.path.abspath(a.disk))
         job.log(f"creating VM {a.vmid} from a copy of {a.disk} (installed {meta.get('installed')})")
         run("pvesh", "create", f"/nodes/{node()}/qemu", *[x for k, val in params.items() for x in (f"--{k}", val)])
@@ -1018,6 +1135,12 @@ def scenario_swaps(later, at):
     return " ".join(f"{drive}={vol}" for when, drive, vol in later if when == at)
 
 
+def install_time(disk, t):
+    """How many seconds longer than the default disk a free size may take: newfs, with 20 s for every GiB more
+    (measured: a minute for 6 GiB on sun4m)."""
+    return 20 * (disk["size"] - t["disk"]["size"]) if disk.get("free_size") else 0
+
+
 class Scripted:
     """The installer answered on the console by a scenario (expect on the serial console or OCR of the
     framebuffer), then a first-boot scenario for the root password, the marker and the user."""
@@ -1041,6 +1164,9 @@ class Scripted:
         if t["install"].get("memory"):  # the install phase only (Job.finish sets the profile's again)
             run("qm", "set", job.a.vmid, "--memory", t["install"]["memory"])
             job.log(f"memory {t['install']['memory']} MB for the install phase")
+        longer = install_time(getattr(job, "disk", {}), t)
+        if longer:
+            v["DISK_TIME"] = longer
         later = later_media(job)
         swaps = [s for s in later if s[0] not in ("scenario", "firstboot")]
         # "at": "scenario": the scenario inserts them in this order itself (prompts that don't say
@@ -1052,7 +1178,7 @@ class Scripted:
         for attempt in range(2 if retry_on else 1):
             try:
                 job.phase("install" if not attempt else f"install-retry{attempt}", t["install"]["scenario"], v,
-                          job.a.timeout or t["install"]["timeout"], swaps)
+                          job.a.timeout or t["install"]["timeout"] + longer, swaps)
                 return
             except InstallFailed as e:
                 if attempt or not retry_on or not re.search(retry_on, str(e)) or vm_running(job.a.vmid):
@@ -1552,7 +1678,7 @@ def cmd_install(a):
     t = targets.TARGETS[a.target]
     if t["status"] != "automated":
         sys.exit(f"{a.target} is in the catalogue only, not automated: {t['blocked']}")
-    disk = disk_choice(t, a.disk_size)  # refuses a size the target wasn't tested with
+    disk = disk_choice(t, a.disk_size)  # refuses a size the target can't take
     layout_choice(t, a, disk)
     network_choice(t, a)  # refuses a network setting the target doesn't support
     # settings the target's media fix (ReactOS: the answer file on its CD); their own value is accepted
@@ -1591,6 +1717,10 @@ def cmd_install(a):
         if vm_exists(a.vmid):
             raise InstallFailed(f"VM {a.vmid} exists already: lab.py install never overwrites a VM")
         check_prom(a.target)  # before the media: their checksums take minutes
+        if disk.get("free_size"):
+            if disk["name"] not in disk["free"].get("tested", []):
+                job.log(f"note: {disk['name']} is within this release's limits but was not tested with {a.target}")
+            check_space(t, a, disk["size"], job.log)
         names = [m["name"] for m in t["media"]]
         if a.post_install:  # checked up front with the target's: a missing CD fails before the install
             names.append(targets.POST_INSTALL[a.post_install]["medium"])
@@ -1613,6 +1743,7 @@ def cmd_install(a):
         create_vm(t, a, job.volids, a.out, job.disk)
         created = True
         job.log(f"created VM {a.vmid} ({a.name or a.target}) on {node()}")
+        log_allocated(job, "after the import")
         method.install(job)
         job.finish()
         if a.data_disk:
@@ -1629,6 +1760,7 @@ def cmd_install(a):
             method.check(job)
         if a.vga:
             Framebuffer().run(job)
+        log_allocated(job, "after the install")
         run("qm", "set", a.vmid, "--description", job.description())
         if getattr(a, "export", None):
             result["stored"] = export_disk(job)
@@ -1696,6 +1828,9 @@ def cmd_targets(a):
         if t["status"] == "automated":
             sizes = t["disk"].get("sizes") or [f"{t['disk']['size']}G"]
             print(f"{'':20} --disk-size {' | '.join(sizes)} (tested; default {sizes[0]})")
+            free = t["disk"].get("free")
+            if free:
+                print(f"{'':20} --disk-size {t['disk']['size']}G to {free['max']}G, any whole number ({free['why']})")
             if t.get("layout"):
                 spec = t["layout"]
                 end = f", within the first {spec['root_end']} MB of the disk" if spec.get("root_end") else ""
@@ -1799,7 +1934,9 @@ def add_commands(sub):
     i.add_argument("--user-password", help="the user's password (the root password)")
     i.add_argument("--disk-size", metavar="SIZE",
                    help="the first disk: one of the sizes the target was tested with (`targets` lists them; "
-                        "Solaris 2.6: 3G, the default, or 9G)")
+                        "Solaris 2.6: 3G, the default, or 9G). Solaris 7 to 10 also take any other size, like 100G, "
+                        "up to 1023G (IDE disks: 127G, Solaris 7's 31G); on a storage with thin disks it takes only what "
+                        "the guest writes")
     i.add_argument("--layout", metavar="NAME=SIZE,...|single",
                    help="Solaris 2.6 to 10: the slices of the first disk instead of the installer's automatic layout,"
                         ' e.g. "/=4G,swap=1G,/export/home=rest" (sizes in G or M, `rest` for one of them; known names: '

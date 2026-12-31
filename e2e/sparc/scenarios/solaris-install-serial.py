@@ -46,6 +46,7 @@ DEFAULTS = {**BASE, "VGA": "none", "HOSTNAME": "solaris", "IP": "10.0.2.15",
             "FIRST_PROMPT_TIMEOUT": "300",
             "DISK": "c0t3d0",  # the boot disk as Solaris names it (sun4u's IDE disk: c0t0d0)
             "LAYOUT": "",
+            "DISK_TIME": "0",  # s more for the package installation, for the newfs of a large disk (2.6 and 7)
             "KEY_RETRY": "0"}  # s on an unchanged screen before F2 goes again (press_on); 0 = never
 # In the status of a boot that never reached the installer: nothing is on the disk yet, and
 # `lab.py install` boots once more (the targets' install "retry_on")
@@ -407,7 +408,8 @@ def run(m, v):
     m.expect(r"Solaris Initial Install|MBytes Installed", 600, screen=True)
     m.snap("installing")
     # Package copy, then (2.6) patches and the JumpStart finish scripts, then a root shell.
-    if m.expect_any([r"Executing JumpStart postinstall phase|Customizing system files", PANIC], 7200) == 1:
+    if m.expect_any([r"Executing JumpStart postinstall phase|Customizing system files", PANIC],
+                    7200 + int(v["DISK_TIME"])) == 1:
         m.quiet(5, 600)
         m.snap("kernel panic")
         raise AssertionError("the kernel panicked during the package installation")

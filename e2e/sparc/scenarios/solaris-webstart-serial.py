@@ -59,6 +59,7 @@ Variables:
   LAYOUT                  the slices instead of the automatic layout, as disk_layout.dumps() writes them:
                           "swap=512 /=4096 /export/home=rest" (MB)  (none)
   PROMPT_TIMEOUT          seconds to wait for the next prompt      (3600: package installation)
+  DISK_TIME               seconds more than that, for the newfs of a large disk  (0)
 
 LAYOUT goes into the installer's own menu, "Modify a disk's partition table" (set_layout): by cylinders,
 because there the start of a slice is asked for too; by MB the installer places a changed slice where it
@@ -80,7 +81,7 @@ from _sparc64 import FIRMWARE_BANNER
 
 DEFAULTS = {**BASE, "VGA": "none", "HOSTNAME": "solaris", "IP": "10.0.2.15", "NETMASK": "255.255.255.0",
             "TIMEZONE": "MET", "ROOT_PASSWORD": "", "SOFTWARE": "2", "SWAPS": "", "DISK": "c0t3d0",
-            "LAYOUT": "", "PROMPT_TIMEOUT": "3600"}
+            "LAYOUT": "", "PROMPT_TIMEOUT": "3600", "DISK_TIME": "0"}
 # Solaris's reboot on sun4u with openbios-sparc64 before patch 0030: the firmware's `boot` service
 # returns, the kernel panics and exits to `0 >`
 REBOOT_RETURNED = r"reboot call returned"
@@ -162,7 +163,7 @@ PICK_SLICE = r"Select a slice to modify, .* \[8\]:$"
 # " 0.  /             1136 MB  1136 MB", " 3.  Unused"; by cylinders " 0.  /  1092 Cyl  8738 Cyls  2346 Cyls"
 SLICE_ROW = r"^ *([0-7])\.  (\S+)(?: +(\d+) (?:MB|Cyls?))?(?: +(\d+) (?:MB|Cyls?))?(?: +(\d+) Cyls?)? *$"
 # the summary before the installation: "c0t3d0s0 / 4096 MB"; its sizes may be off by the rounding to cylinders
-SUMMARY_SLACK = 2  # MB
+SUMMARY_SLACK = 2  # MB, and more where a cylinder is larger than 1 MB (set_layout)
 SUMMARY_ROW = r"^\W*{disk}s(\d) +(\S+) +(\d+) MB *$"
 
 
@@ -182,6 +183,7 @@ class Installer:
         self.m, self.v = m, v
         self.layout = disk_layout.loads(v.get("LAYOUT", ""))
         self.laid_out = False
+        self.slack = SUMMARY_SLACK
         self.mini_root = False  # the installer runs from the swap slice mini_root() made
         self.swaps = [tuple(x.split("=", 1)) for x in v["SWAPS"].split()]
         self.cd, self.mark = None, None  # the CD whose products are on screen, and its [X]/[-]/[ ]
@@ -251,6 +253,7 @@ class Installer:
         self.ask("8", PICK_DISK)
         self.ask(found[1], PICK_UNIT)
         total_cyl, rows = slice_table(self.ask("2", PICK_SLICE))
+        self.slack = max(SUMMARY_SLACK, -(-total_mib // total_cyl) + 1)
         # Solaris 8: the swap slice stays as mini_root() made it
         keep = {disk_layout.SWAP: rows[1][1][1]} if self.mini_root else {}
         want = disk_layout.cylinders(self.layout, total_mib, total_cyl, keep)
@@ -299,7 +302,7 @@ class Installer:
             got = {name: (int(i), int(size)) for i, name, size in re.findall(row, screen, re.M)}
             numbers = disk_layout.slices(self.layout)
             wrong = [n for n, size in self.layout.items() if n not in got or got[n][0] != numbers[n]
-                     or (size is not None and abs(got[n][1] - size) > SUMMARY_SLACK)]
+                     or (size is not None and abs(got[n][1] - size) > self.slack)]
             if wrong or len(got) != len(numbers):
                 raise RuntimeError(f"the summary isn't the layout {disk_layout.text(self.layout)}:\n{screen}")
         return "y"
@@ -465,7 +468,7 @@ def run(m, v):
     inst.mini_root = from_swap
     table = prompts(inst, v)
     since = m.serial_cursor()
-    timeout = int(v["PROMPT_TIMEOUT"])
+    timeout = int(v["PROMPT_TIMEOUT"]) + int(v["DISK_TIME"])
     while True:
         screen = wait_prompt(m, since, timeout)
         inst.track(screen)
