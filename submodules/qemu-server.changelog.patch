@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 573abf11..175814c5 100644
+index 573abf11..ff50e7ca 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,142 @@
+@@ -1,10 +1,149 @@
++qemu-server (9.2.26+wsh21) trixie; urgency=medium
++
++  * fix(pve-qemu): the disks match the RAM after a rollback to a
++    snapshot with RAM (#936)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 01 Jan 2027 22:41:57 +0000
++
 +qemu-server (9.2.26+wsh20) trixie; urgency=medium
 +
 +  * feat(ultra2): a second CPU for the Sun Ultra 2 (#922)
