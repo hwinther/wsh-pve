@@ -46,15 +46,31 @@ hex
    05000000  01000000 reg,   \ 13 sfb32
    06000000  02000000 reg,   \ 14 sfb64
    09000000  00800000 reg,   \ 15 dfb422a
+   09800000  00800000 reg,   \ 16 to 23: views that the drivers do not use
+   0a000000  01000000 reg,
+   0b000000  00800000 reg,
+   0b800000  00800000 reg,
+   0c000000  00400000 reg,
+   0c800000  00800000 reg,
+   0d000000  00800000 reg,
+   0d800000  00800000 reg,
 " reg" property
 
 \ The UPA port: Solaris's root nexus names the node and routes its
 \ interrupt by it, and faults on a node with upa-portid and no interrupts.
 my-space 1 rshift 1f and encode-int " upa-portid" property
-1 encode-int " interrupts" property
+5 encode-int " interrupts" property
+0 0 encode-bytes " upa-interrupt-slave" property
 33 encode-int " board_type" property     \ FFB2+, double buffered, Z buffer
+\ These and the interrupt as LEMU has them (machines/ultra2/ffb/ffb.fs), from a
+\ real card, a 501-4788 in an Ultra 60
+1 encode-int " ramdac_rev" property
+3241906d encode-int " fbc_reg_id" property
+0 encode-int " monitor_mode" property
+" ISO8859-1" encode-string " character-set" property
 /width encode-int " width" property
 /height encode-int " height" property
+/width encode-int " awidth" property
 /v-freq encode-int " v_freq" property
 d# 32 encode-int " depth" property
 d# 8192 encode-int " linebytes" property

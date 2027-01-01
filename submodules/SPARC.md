@@ -478,8 +478,12 @@ maintains the patches.
 | `0574-tests-qtest-test-the-idle-halt-of-two-CPUs-on-the-Ul` | `ultra2-test`, 3 cases: the halt and the wake-up in Solaris 9's and 10's loop, and `idle-halt=off` | [LEMU `bb97bd8a`](https://github.com/tenox7/lemu/commit/bb97bd8a0eb77b9d06ee19a64a32681392043399) ([#176](https://github.com/tenox7/lemu/pull/176)) | not in QEMU (LEMU origin, never proposed there) |
 | `0575-hw-sparc-start-all-the-CPUs-with-Sun-s-SS-20-PROM` | SS-10 and SS-20 with `-smp`: Sun's PROM starts and lists all the CPUs ("The idle halt of two CPUs, and more CPUs") | [LEMU `a4c15636`](https://github.com/tenox7/lemu/commit/a4c156362f7b9c66b27fe23fe760e006f5ff281b) ([#178](https://github.com/tenox7/lemu/pull/178)) | not in QEMU (LEMU origin, never proposed there) |
 | `0576-tests-qtest-test-the-start-of-several-CPUs-with-a-Su` | qtest `sun4m-smp-prom-test` | [LEMU `a4c15636`](https://github.com/tenox7/lemu/commit/a4c156362f7b9c66b27fe23fe760e006f5ff281b) ([#178](https://github.com/tenox7/lemu/pull/178)) | not in QEMU (LEMU origin, never proposed there) |
-| `0577-hw-sparc-sun4m-wake-the-other-CPUs-of-a-loaded-state` | A snapshot or a migration under Sun's PROM left all CPUs but the first stopped for good once they had halted | ours | not in QEMU: it fixes LEMU's code |
-| `0578-tests-qtest-test-a-saved-state-with-a-CPU-that-the-a` | `sun4m-smp-prom-test` case `migrate` for 0577 | ours | not in QEMU |
+| `0577-target-sparc-save-which-CPUs-the-MBus-arbiter-has-st` | A snapshot or a migration under Sun's PROM left all CPUs but the first stopped for good once they had halted: the state now says which ones the arbiter has stopped | [LEMU `0f34a565`](https://github.com/tenox7/lemu/commit/0f34a5653c3275978f8e5b79d26eaa4d2b966b2c) | not in QEMU (LEMU origin, never proposed there) |
+| `0578-tests-qtest-test-a-saved-state-with-CPUs-that-the-ar` | `sun4m-smp-prom-test` cases `migrate` (LEMU's) and `migrate-again` (ours) for 0577 | [LEMU `0f34a565`](https://github.com/tenox7/lemu/commit/0f34a5653c3275978f8e5b79d26eaa4d2b966b2c), `migrate-again` ours | not in QEMU (LEMU origin, never proposed there) |
+| `0579-hw-display-ffb-the-retrace-interrupt-through-the-use` | Creator3D: the retrace interrupt through the user registers too ("The Creator3D as in LEMU, and on the Ultra 2") | [LEMU `d070eab9`](https://github.com/tenox7/lemu/commit/d070eab9b19a2c33d38094084b34806fd32bb8fd), from [LEMU `e9536ee8`](https://github.com/tenox7/lemu/commit/e9536ee8b0d9b40dccaea568b6287baa68f21699) ([#185](https://github.com/tenox7/lemu/pull/185), [#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0580-hw-display-ffb-property-card-for-a-second-card-in-a` | Creator3D: property `card=1` names a second card's memory. No machine here has two | [LEMU `3b40f2c2`](https://github.com/tenox7/lemu/commit/3b40f2c2832884ed1e7534479652cb38d8e44178) ([#185](https://github.com/tenox7/lemu/pull/185)) | not in QEMU (LEMU origin, never proposed there) |
+| `0581-hw-sparc64-ultra2-property-creator-a-Creator3D-in-th` | `-M ultra2,creator=on`: a Creator3D in the Ultra 2's UPA slot, 1280x1024. Not in qemu-server yet | [LEMU `f719e6a6`](https://github.com/tenox7/lemu/commit/f719e6a6ad6c8374def984d9c900e8031a588ab8), [LEMU `e9536ee8`](https://github.com/tenox7/lemu/commit/e9536ee8b0d9b40dccaea568b6287baa68f21699), [LEMU `55d59f06`](https://github.com/tenox7/lemu/commit/55d59f06cb4db195d484bc5b4dec66794a53350c) ([#150](https://github.com/tenox7/lemu/pull/150), [#185](https://github.com/tenox7/lemu/pull/185)) | not in QEMU (LEMU origin, never proposed there) |
+| `0582-tests-qtest-test-the-Creator3D-of-the-Ultra-2-and-it` | `ultra2-test`, 7 cases for the Creator3D; `sun4u-ffb-test` case `prom-size` | [LEMU `55d59f06`](https://github.com/tenox7/lemu/commit/55d59f06cb4db195d484bc5b4dec66794a53350c), [LEMU `dcc3a881`](https://github.com/tenox7/lemu/commit/dcc3a8814ec640ee30f96c6719b18ab13cf3007c), [LEMU `f7d62576`](https://github.com/tenox7/lemu/commit/f7d62576eb64da21c09dc5fd0279d522ae7d3a9b), [LEMU `89e4afc8`](https://github.com/tenox7/lemu/commit/89e4afc82e88d3caead496da572c873a81b19e28) ([#185](https://github.com/tenox7/lemu/pull/185), [#172](https://github.com/tenox7/lemu/pull/172)) | not in QEMU (LEMU origin, never proposed there) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -10971,10 +10975,13 @@ registers. The PROM doesn't wait for the other CPUs, it counts on being slow. So
 back until those have had some time on the host. It does the same when a kernel calls the PROM to start or wake a CPU. Nothing
 changes with OpenBIOS.
 
-**Ours, `wsh/0577`.** Loading a state resets the machine first, and the reset keeps CPUs 1 to 3 off the bus until the PROM lets them
-go. In a loaded state that never happened, so a CPU that had halted in Solaris's idle loop stayed halted. LEMU has the same fault.
+**Loading a state (`wsh/0577`).** Loading a state resets the machine first, and the reset keeps CPUs 1 to 3 off the bus until the PROM
+lets them go. In a loaded state that never happened, so a CPU that had halted in Solaris's idle loop stayed halted. LEMU fixed it on
+the same day in `0f34a5653c`: each CPU's state now says whether the arbiter has stopped it. Our own fix, which had this number in #934,
+made the arbiter say so after the load. It is gone, and LEMU's is here in its place. Our test case for it passes on LEMU's fix, 3 runs of
+3, and stays as `migrate-again`. A state with a stopped CPU (only while the PROM runs) does not load in an older build.
 
-**What replaced ours:** nothing of ours was dropped. LEMU's `solaris_idle_mp.c` is our 0023, moved. What is ours and stays: the idle
+**What replaced ours:** our first `wsh/0577` (above). LEMU's `solaris_idle_mp.c` is our 0023, moved. What is ours and stays: the idle
 loops of Solaris 2.5.1 and Linux 2.4 and 2.6 with one CPU, `mxcc-stream-rdy`, `env->upa_mp`, and `%pil` writes that look for an
 interrupt only when needed (0443); the wake-up comes before that.
 
@@ -11001,7 +11008,9 @@ The SS-20 PROM started six times with 4 CPUs on a busy host found all 4 each tim
 - Two CPUs, back to wsh22: refused (`VM subsection 'cpu/solaris_idle_mp' in 'cpu' does not exist`) while a CPU is halted in the idle
   loop, so nearly always in an idle guest. Under load it loaded.
 - Two CPUs on the SS-20, this to this: 2 snapshots and 2 live migrations, both CPUs on-line and idle at 5% after each. Without `0577`
-  the guest gave no answer on its console within 120 s of the first snapshot.
+  the guest gave no answer on its console within 120 s of the first snapshot. Measured with our first `0577`, and again with LEMU's:
+  2 snapshots (one under load) and 2 live migrations, the first from a build with our `0577`, and a snapshot back to that one: both CPUs on-line,
+  idle at 3.4 to 4.8%.
 - Not solved, as LEMU says too: a state saved while one CPU waits for another in the PROM may not resume.
 
 **In PVE** two CPUs on the Ultra 2 need no change. qemu-server still takes one CPU only with `ss20_v2.25_rom` and `ss10_v2.25_rom`
@@ -11180,6 +11189,61 @@ the new machine. Every new property is off by default and no existing machine se
 Not tested with a guest: a floppy on sun4m (Solaris 9 on the SS-5 did not read the test image with either version; the
 qtests pass), sun4m with a display while it moves, and a move between two PVE nodes.
 
+### The Creator3D as in LEMU, and on the Ultra 2 (`wsh/0579`-`0582`, `openbios/ffb`, 2027-01-01)
+
+LEMU has one model of the card for sun4u and its Ultra 2 since [#185](https://github.com/tenox7/lemu/pull/185). It was made from ours, with what its own Ultra 2 model did
+better. This brings our series in line with it (LEMU `master` `52e88f99e0`). With `wsh/0579` and `0580` `hw/display/ffb.c` is the same file as
+LEMU's `hw/display/sun_ffb.c`, byte for byte.
+
+| In LEMU, not here before | Taken |
+| --- | --- |
+| The retrace interrupt through the user registers (UCSR) too, with its two bits as commands | `wsh/0579` |
+| `card=1`, other memory names for a second card | `wsh/0580`; for the Ultra 80 later |
+| The card in the Ultra 2, `-M ultra2,creator=on`, 1280x1024 | `wsh/0581` |
+| Nine test cases | `wsh/0580`, `0582` |
+| More properties of a real card in the FCode: `interrupts` 5 (1 before), `upa-interrupt-slave`, `ramdac_rev`, `fbc_reg_id`, `monitor_mode`, `awidth`, `character-set`, eight more register sets | `openbios/ffb/ffb.fth` |
+
+[#172](https://github.com/tenox7/lemu/pull/172) (by Jade Nekotenshi: polylines that go on from the last line's end, and plane masks that count only when they are enabled) corrected
+LEMU's former model. Ours did both already, and so does the common one. Only its two tests are new here.
+
+**What stays ours, and why**
+
+- **The FCode, `openbios/ffb/ffb.fth`.** LEMU's (`machines/ultra2/ffb/ffb.fs`) is a program of its own. Ours also runs under OpenBIOS, whose font
+  has another layout. It puts the FBC's registers back after each thing it draws, without which Linux drew white cells for letters. It gives
+  the start mode's refresh rate (`v_freq`; LEMU says 76 always) and keeps the colours that GRUB sets away from X's table. Both take the start mode's size from the device; that came from here.
+  `linebytes` stays 8192, the step between lines in the 24-bit view; LEMU gives the width.
+- **`sun4u-ffb-test`, the diamond in `polygon`.** LEMU has it in `ultra2-test` only, with fewer points.
+- **Names:** `ffb.c` and `CONFIG_FFB`. LEMU calls them `sun_ffb.c` and `CONFIG_SUN_FFB`. The device is `sun-ffb` in both.
+
+LEMU's SBus cards, and its cg6 in any SBus slot, are not part of this.
+
+**Results** (lab, 2027-01-01)
+
+| Guest | Machine | Result | LEMU, #185 |
+| --- | --- | --- | --- |
+| Solaris 10, X and CDE | sun4u, OpenBoot | polygons: 0 of 314 differ from the X server's own; zero-width lines: 46 of 314; window moved: 0 of 200 pictures wrong | the same |
+| Solaris 9, Sun OpenGL, CDE | sun4u, OpenBoot | `ogl_install_check`: 62.4 frames a second, swap and Z in the card | above 5 |
+| Solaris 7, X | sun4u, OpenBoot | passes | passes |
+| Solaris 9, X and CDE | Ultra 2 | passes, 1280x1024 | - |
+| Solaris 9, Sun OpenGL | Ultra 2 | 63.2 frames a second, swap and Z in the card | - |
+| Solaris 9, X and CDE | sun4u, OpenBIOS | passes | - |
+| NetBSD 11.1 CD, installer on the card | sun4u, OpenBIOS | passes | - |
+
+The first three are `lemu-sun4u-ffb` of `e2e/sparc/matrix.py`. #172 is about polylines, but the 46 lines are the same as before it. On the Ultra 2
+OpenBoot 3.25 has its banner, logo and `ok` prompt on the card, and lists the new properties.
+
+**Saved states.** The format is the same. Solaris 9 on sun4u went five times to another QEMU while X ran and OpenGL drew: by snapshot from 11.1.3-7+wsh23 to this
+build, by live migration and by snapshot within it, by snapshot back to wsh23, and by live migration from there. All were taken, the old windows
+were whole, OpenGL went on and new windows were drawn right. An Ultra 2 with `creator=on` does not exist in wsh23.
+
+**Tests.** `sun4u-ffb-test` has 53 cases (51 before), `ultra2-test` 27 (20), `sun4m-smp-prom-test` 5 (4, all three runs): all pass. The sparc and sparc64
+qtest suites give the same before and after: 94 pass, 4 are skipped, `qmp-test` fails for both targets.
+
+**In PVE** nothing changes: qemu-server still takes only the cg6 or a serial console for the Ultra 2 (`ROADMAP.md`).
+
+**Not tested.** The FCode as `toke` makes it: the lab had none, so the tests ran with the released image and the new properties put in by a script; the
+package build makes the real one. Through PVE; on the Ultra 2 other systems than Solaris 9, two CPUs with the card and saved states with it; Linux and
+GRUB with the changed FCode; the high resolutions in a guest; a live migration back to wsh23 (a snapshot was).
 ### The Creator3D: overlays, moving windows and Solaris 2.6 and 7 (`wsh/0533`-`0539`, 2026-12-29)
 
 LEMU wants this model of the card for its Ultra 2 too. Four differences between it and the one LEMU had were tried
@@ -11224,7 +11288,7 @@ moment while it reads the monitor's EDID. Its driver and XFree86's poll the coun
 **Device ID** (`wsh/0537`). Only Solaris's driver reads it, and only `ffbconfig -prconf` shows it: "FBC: version
 0x3241906d", 0x0 before. The value is a real card's, from LEMU's FCode. FBRAMID (`0x2fc`) still reads 0.
 
-**Not taken: the retrace interrupt through the user registers.** LEMU's model takes the enable bits through the user
+**Not taken then: the retrace interrupt through the user registers** (taken since, to have LEMU's model: `wsh/0579`). LEMU's model takes the enable bits through the user
 UCSR as well, for Solaris 2.6 and 7. Traced here, both write 9 (on) and 5 (off) to the kernel register only, and
 nothing but 0 to the user one. Our model did the right thing with these already.
 
