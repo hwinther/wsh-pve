@@ -468,6 +468,12 @@ maintains the patches.
 | `0564-target-sparc-never-lose-an-interrupt-vector-to-a-slo` | A vector to a CPU that still holds one waits in a queue of 16 instead of a NACK, which OpenBSD can miss | [LEMU `92dcf87a`](https://github.com/tenox7/lemu/commit/92dcf87a36e30be126011723f1e1c5b754f84734), [LEMU `74fa9ffd`](https://github.com/tenox7/lemu/commit/74fa9ffd9ff108e2091a788301a640827a448e4a) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
 | `0565-hw-sparc64-ultra2-a-second-CPU` | `-M ultra2 -smp 2`. One CPU stays the default, with the same saved state as before; no idle halt with two ("The second CPU") | [LEMU `5be8050b`](https://github.com/tenox7/lemu/commit/5be8050b0f6e09e8a6f09c620049ce3aee445c4f), [LEMU `2775be60`](https://github.com/tenox7/lemu/commit/2775be60e3d55af0d17c85fbdc0d16ea3bfceae6) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
 | `0566-tests-qtest-test-the-Ultra-2-s-second-CPU-and-its-in` | qtest `ultra2-ivec-test`, 5 cases, and two more in `ultra2-test` | [LEMU `5be8050b`](https://github.com/tenox7/lemu/commit/5be8050b0f6e09e8a6f09c620049ce3aee445c4f), [LEMU `74fa9ffd`](https://github.com/tenox7/lemu/commit/74fa9ffd9ff108e2091a788301a640827a448e4a) ([#150](https://github.com/tenox7/lemu/pull/150)), and ours | not in QEMU (LEMU origin, never proposed there) |
+| `0567-hw-scsi-esp-start-no-I-O-while-the-VM-is-stopped` | ESP (all machines): the next part of a transfer waits when the VM is stopped for a migration or a snapshot; in a live migration its data came too late, and the guest read wrong data | ours | not in QEMU; may send: [write-up](../upstream/qemu-esp-migration-open-commands.md) |
+| `0568-hw-scsi-esp-save-a-transfer-that-is-under-way` | ESP: the data that waits for the guest between two transfers, or a command that waits for the DMA engine, goes with the VM, in the subsection `esp/transfer` that is only sent then | ours | not in QEMU; may send: [write-up](../upstream/qemu-esp-migration-open-commands.md) |
+| `0569-hw-scsi-esp-pci-take-the-open-command-back-after-a-m` | Am53C974 and DC390: an open command goes with the VM; it was lost, and the guest's next bus reset ended QEMU | ours | not in QEMU; may send: [write-up](../upstream/qemu-esp-migration-open-commands.md) |
+| `0570-hw-scsi-esp-know-after-a-migration-whether-the-DMA-i` | ESP: whether the DMA is enabled is set from the DMA engine after a load (sun4m's DMA2, Am53C974, FAS366) | ours | not in QEMU; may send: [write-up](../upstream/qemu-esp-migration-open-commands.md) |
+| `0571-hw-scsi-esp-go-on-with-a-command-from-an-older-QEMU` | ESP: reads, and writes that had not started, go on in a snapshot of an older QEMU too | ours | not in QEMU; may send: [write-up](../upstream/qemu-esp-migration-open-commands.md) |
+| `0572-tests-qtest-test-open-SCSI-commands-of-the-ESP-famil` | qtest `esp-migrate-test`: the VM moves at every point of a command, on six boards | ours | not in QEMU; with the fix |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -10929,10 +10935,9 @@ time with this series against before, with the host's other load taken out by a 
 Debian's fit over all turns says +8.1% (3.1) for `awk`; those turns ran on a nearly full host, where a straight line fits badly, so a
 small loss there is not ruled out. On sun4u NetBSD 11.1's best times were +2.6% and -2.6%. The idle use is the same within 1.5 points.
 
-**A RAM snapshot can lose a SCSI command, with one CPU as well.** OpenBSD under disk load, 30 snapshots each: in 4 of 30 its driver
+**A RAM snapshot could lose a SCSI command, with one CPU as well.** OpenBSD under disk load, 30 snapshots each: in 4 of 30 its driver
 said `sd0(esp0:0:0): timed out`, reset the bus and went on after 57 s, with one CPU on 11.1.3-7+wsh20 and with two on this
-series. No data was wrong. The likely cause, from the code: `vmstate_esp` saves that data is ready but not where it is (`async_buf`,
-`async_len`), and nothing gives it back after the load. Open work (`ROADMAP.md`).
+series. No data was wrong. The cause and the fix are in "SCSI commands of the ESP in a migration" below.
 
 **Linux's clock can be a few percent slow on the Ultra 2, with one CPU as well.** OpenBoot measures the CPU's clock when it starts. The
 model runs at 300 MHz, but on a busy host OpenBoot finds more, in 20 resets each: 302 to 328 MHz (median 313) with one CPU on
@@ -10945,6 +10950,54 @@ The idle halt does not take effect with it; why was not looked into. The normal 
 
 **Not tested:** FreeBSD, Solaris 2.6 to 8 and 10 and Linux before 7.0 with two CPUs, X on the cg6 with two CPUs, a real node.
 
+
+### SCSI commands of the ESP in a migration (`wsh/0567`-`0572`, 2026-12-31)
+
+A snapshot with RAM or a live migration in the middle of a SCSI command lost the command. The guest waited for its driver's timeout
+(about a minute in OpenBSD) and tried again. It was found on the Ultra 2, but the code is that of every ESP: the sun4m machines, the
+Am53C974 and DC390 cards, the Quadra 800, the Magnum and the NeXTcube. The Ultra 2, the SS-5, both cards, the Quadra and the Magnum were
+tested, and all lost commands. The faults are in plain QEMU too (`upstream/qemu-esp-migration-open-commands.md`).
+
+**The causes**, each shown with the qtest `esp-migrate-test`:
+
+- **The data that waits in the controller was not saved** (`async_buf`, `async_len`). When the disk has read a part and the guest has not
+  taken it all, the guest's next transfer waited forever. A snapshot under load gets there easily: the VM is stopped, a read ends in
+  the wait for the disks, and its data is then in the controller. So this is probably what OpenBSD met; the test with the guest is still to do.
+- **The controller started the next part of a transfer while the VM was stopped.** In a live migration a read then ended without an
+  error, but with a hole in its data: the last part arrived after the guest's RAM had been sent. It takes one DMA transfer over more than
+  two of the disk's parts (128 KB each), so over 256 KB, which few drivers do. Not seen with PVE's snapshot, nor with a guest.
+- The Am53C974 cards did not take the open command back at all. The guest's next bus reset then ended QEMU (SIGSEGV).
+- On sun4m a command that the guest gave before it enabled the DMA ran at once after a migration, to the wrong address. On the
+  others a DMA that was enabled before was off afterwards.
+- Lost as well: a command that waited for the DMA engine to be enabled, and a target that was selected and had no
+  command yet. A transfer count read after the load had the chip's ID in its high byte.
+
+**The state.** What waits goes into the subsection `esp/transfer`, with the data. It is only sent when something waits:
+
+| From | To | |
+| --- | --- | --- |
+| this build | this build | the command goes on |
+| older | this build | loads. Reads, and writes that had not started, are sent to the disk again. A write with a part of its data sent is lost as before: the guest's driver times out |
+| this build, nothing waits | older | loads, the format is the same |
+| this build, data or a command waits in the controller | older | refused with an error. An older build would lose the command. Take the snapshot again, or roll back in this build |
+
+**Tested with guests** (lab, 2027-01-01): one CPU, a disk read and written all the time, and the VM moved 30 times in each row.
+
+| Guest | Moved by | Lost without the fix | With it |
+| --- | --- | --- | --- |
+| OpenBSD 8.0, Ultra 2 | `savevm` | 2 of 30 | 0 of 30 |
+| OpenBSD 8.0, Ultra 2 | live migration | 4 of 30 | 0 of 30 |
+| NetBSD 11.1, SS-5 | both in turn | 1 of 30 | 0 of 30 |
+
+After a lost command the disk answered after 62 seconds, otherwise within 5.1. No read gave wrong data. Snapshots also went
+back and forth between 11.1.3-7+wsh22 and this build, 30 moves with each guest: none lost, none refused. So no move hit the
+case that the older build refuses.
+
+**Tested with qtests.** `esp-migrate-test` has 436 cases on six boards: 312 fail without the fix, none with it. With `-m slow` the
+VM also moves at every register access of a command: 1271 moves, none fails. An old state in this build loses a write that was partly sent and a
+command that waited for the DMA before it was sent; a wrong read that the older build has already made in a live migration stays wrong.
+Not saved, and not looked into further: the Am53C974 cards' SBAC register. A disk passed through (`scsi-block`, `scsi-generic`) is
+not sent an old snapshot's command again.
 
 ### The Sun Ultra 2 through PVE (qemu-server, pve-manager, 2026-12-29)
 

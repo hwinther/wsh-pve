@@ -77,10 +77,10 @@ index a6c0e8d..50cf1d1 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..50da3f6 100644
+index 542c06b..779010c 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,491 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,497 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -572,6 +572,12 @@ index 542c06b..50da3f6 100644
 +wsh/0564-target-sparc-never-lose-an-interrupt-vector-to-a-slo.patch
 +wsh/0565-hw-sparc64-ultra2-a-second-CPU.patch
 +wsh/0566-tests-qtest-test-the-Ultra-2-s-second-CPU-and-its-in.patch
++wsh/0567-hw-scsi-esp-start-no-I-O-while-the-VM-is-stopped.patch
++wsh/0568-hw-scsi-esp-save-a-transfer-that-is-under-way.patch
++wsh/0569-hw-scsi-esp-pci-take-the-open-command-back-after-a-m.patch
++wsh/0570-hw-scsi-esp-know-after-a-migration-whether-the-DMA-i.patch
++wsh/0571-hw-scsi-esp-go-on-with-a-command-from-an-older-QEMU.patch
++wsh/0572-tests-qtest-test-open-SCSI-commands-of-the-ESP-famil.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -135839,6 +135845,1958 @@ index 0000000..a3131f4
 +     qtest_add_func("/ultra2/powerdown", test_powerdown);
 +     qtest_add_func("/ultra2/cg6", test_cg6);
 +     qtest_add_func("/ultra2/floppy", test_floppy);
+diff --git a/debian/patches/wsh/0567-hw-scsi-esp-start-no-I-O-while-the-VM-is-stopped.patch b/debian/patches/wsh/0567-hw-scsi-esp-start-no-I-O-while-the-VM-is-stopped.patch
+new file mode 100644
+index 0000000..8b1251a
+--- /dev/null
++++ b/debian/patches/wsh/0567-hw-scsi-esp-start-no-I-O-while-the-VM-is-stopped.patch
+@@ -0,0 +1,111 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] hw/scsi/esp: start no I/O while the VM is stopped
++
++A migration or a snapshot stops the VM and then waits for the I/O that is under
++way. When a read or a write completes in that wait and the guest has a DMA
++transfer open, the ESP moves the data and asks the SCSI layer for the next part
++at once. That I/O is started while the VM is stopped. In a live migration its
++data came after the guest's RAM had been sent: the guest got the end of the
++command with a hole in the data. That takes a DMA transfer over more than two of
++the disk's parts of 128 KiB. A write may also go to an image that another QEMU
++has by then.
++
++Tell the SCSI layer to go on with the request later when the VM is stopped
++(scsi_req_retry()). It saves that with the request, and starts the I/O when the
++VM runs, here or in the QEMU that the VM went to; an older QEMU does so too.
++
++The fault is in QEMU too.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/scsi/esp.c b/hw/scsi/esp.c
++index 34cc7cf..273ff88 100644
++--- a/hw/scsi/esp.c
+++++ b/hw/scsi/esp.c
++@@ -33,6 +33,7 @@
++ #include "qemu/log.h"
++ #include "qemu/module.h"
++ #include "qemu/timer.h"
+++#include "system/runstate.h"
++ #include "hw/core/qdev-properties.h"
++ 
++ /*
++@@ -165,6 +166,23 @@ void esp_request_cancelled(SCSIRequest *req)
++     }
++ }
++ 
+++/*
+++ * The guest or the device is done with this part of the data. While the VM
+++ * is stopped, for a migration or a snapshot say, the next part must wait: the
+++ * request could not be saved with I/O under way, and what is read later would
+++ * go to memory that has been sent already. The SCSI layer saves the request as
+++ * one to go on with, and does that when the VM runs, here or elsewhere.
+++ */
+++static void esp_req_continue(ESPState *s)
+++{
+++    if (runstate_is_running()) {
+++        scsi_req_continue(s->current_req);
+++    } else {
+++        trace_esp_req_continue_later();
+++        scsi_req_retry(s->current_req);
+++    }
+++}
+++
++ static void esp_update_drq(ESPState *s)
++ {
++     bool to_device;
++@@ -680,7 +698,7 @@ static void esp_do_dma(ESPState *s)
++ 
++         if (s->async_len == 0 && fifo8_num_used(&s->fifo) < 2) {
++             /* Defer until the scsi layer has completed */
++-            scsi_req_continue(s->current_req);
+++            esp_req_continue(s);
++             return;
++         }
++ 
++@@ -732,13 +750,13 @@ static void esp_do_dma(ESPState *s)
++ 
++         if (s->async_len == 0 && s->ti_size == 0 && esp_get_tc(s)) {
++             /* If the guest underflows TC then terminate SCSI request */
++-            scsi_req_continue(s->current_req);
+++            esp_req_continue(s);
++             return;
++         }
++ 
++         if (s->async_len == 0 && fifo8_num_used(&s->fifo) < 2) {
++             /* Defer until the scsi layer has completed */
++-            scsi_req_continue(s->current_req);
+++            esp_req_continue(s);
++             return;
++         }
++ 
++@@ -826,7 +844,7 @@ static void esp_nodma_ti_dataout(ESPState *s)
++     s->ti_size += len;
++ 
++     if (s->async_len == 0) {
++-        scsi_req_continue(s->current_req);
+++        esp_req_continue(s);
++         return;
++     }
++ 
++@@ -971,7 +989,7 @@ static void esp_do_nodma(ESPState *s)
++         }
++ 
++         if (s->async_len == 0) {
++-            scsi_req_continue(s->current_req);
+++            esp_req_continue(s);
++             return;
++         }
++ 
++diff --git a/hw/scsi/trace-events b/hw/scsi/trace-events
++index 16bfc52..36fbb4c 100644
++--- a/hw/scsi/trace-events
+++++ b/hw/scsi/trace-events
++@@ -159,6 +159,7 @@ pvscsi_tx_rings_num_pages(const char* label, uint32_t num) "Number of %s pages:
++ esp_error_fifo_overrun(void) "FIFO overrun"
++ esp_error_unhandled_command(uint32_t val) "unhandled command (0x%2.2x)"
++ esp_error_invalid_write(uint32_t val, uint32_t addr) "invalid write of 0x%02x at [0x%x]"
+++esp_req_continue_later(void) "The VM is stopped"
++ esp_raise_irq(void) "Raise IRQ"
++ esp_raise_irq_delayed(int64_t ns) "Raise IRQ in %" PRId64 " ns"
++ esp_lower_irq(void) "Lower IRQ"
+diff --git a/debian/patches/wsh/0568-hw-scsi-esp-save-a-transfer-that-is-under-way.patch b/debian/patches/wsh/0568-hw-scsi-esp-save-a-transfer-that-is-under-way.patch
+new file mode 100644
+index 0000000..0c400cf
+--- /dev/null
++++ b/debian/patches/wsh/0568-hw-scsi-esp-save-a-transfer-that-is-under-way.patch
+@@ -0,0 +1,349 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] hw/scsi/esp: save a transfer that is under way
++
++Between two DMA transfers of a command the data waits in the ESP: async_buf
++points into the request's buffer, async_len is what is left. Neither was saved.
++After a migration or a snapshot async_len was 0, the guest's next Transfer
++Information waited for data that nobody was going to send, and the command was
++lost. Guests give up on it after a while (OpenBSD after about a minute) and try
++again.
++
++A command that waits for the DMA engine to be enabled was lost as well (dma_cb),
++and so was a target that was selected and had not got its command yet
++(current_dev). And a transfer count read after the load had the chip's ID in its
++high byte, so the guest saw a wrong residue.
++
++Save them in a subsection that is only there when data or a command waits. The
++stream is as it was at all other times. It holds the data itself, because the
++disk's emulation doesn't save what it answers from a buffer (INQUIRY, MODE
++SENSE), and the target's (REPORT LUNS) saves nothing. The pointer for a
++write comes from the request, which is loaded after the ESP, so it is set
++when the VM starts.
++
++An older QEMU refuses a VM with the subsection: it would lose the command.
++
++current_dev and the count's high byte follow from what is in the stream.
++
++The fault is in QEMU too. lun_from_cdb is of our Sun-4/600MP.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/scsi/esp.c b/hw/scsi/esp.c
++index 273ff88..d91c38d 100644
++--- a/hw/scsi/esp.c
+++++ b/hw/scsi/esp.c
++@@ -33,6 +33,7 @@
++ #include "qemu/log.h"
++ #include "qemu/module.h"
++ #include "qemu/timer.h"
+++#include "qemu/units.h"
++ #include "system/runstate.h"
++ #include "hw/core/qdev-properties.h"
++ 
++@@ -327,11 +328,14 @@ static void esp_pdma_write(ESPState *s, uint8_t val)
++     }
++ }
++ 
+++static int esp_target(ESPState *s)
+++{
+++    return s->wregs[ESP_WBUSID] & (s->fas366 ? BUSID_DID_WIDE : BUSID_DID);
+++}
+++
++ static int esp_select(ESPState *s)
++ {
++-    int target;
++-
++-    target = s->wregs[ESP_WBUSID] & (s->fas366 ? BUSID_DID_WIDE : BUSID_DID);
+++    int target = esp_target(s);
++ 
++     s->ti_size = 0;
++     s->rregs[ESP_RSEQ] = SEQ_0;
++@@ -1096,6 +1100,7 @@ void esp_transfer_data(SCSIRequest *req, uint32_t len)
++     trace_esp_transfer_data(dmalen, s->ti_size);
++     s->async_len = len;
++     s->async_buf = scsi_req_get_buf(req);
+++    g_clear_pointer(&s->async_own, g_free);
++ 
++     if (!s->data_ready) {
++         s->data_ready = true;
++@@ -1560,9 +1565,23 @@ int esp_pre_save(void *opaque)
++     return 0;
++ }
++ 
+++/* What only a subsection sets, or nothing */
+++static int esp_pre_load(void *opaque)
+++{
+++    ESPState *s = ESP(opaque);
+++
+++    s->current_dev = NULL;
+++    s->async_len = 0;
+++    s->async_buf = NULL;
+++    s->dma_cb = NULL;
+++    s->lun_from_cdb = false;
+++    return 0;
+++}
+++
++ static int esp_post_load(void *opaque, int version_id)
++ {
++     ESPState *s = ESP(opaque);
+++    uint8_t phase = esp_get_phase(s);
++     int len, i;
++ 
++     version_id = MIN(version_id, s->mig_version_id);
++@@ -1587,6 +1606,18 @@ static int esp_post_load(void *opaque, int version_id)
++         s->asc_mode = ESP_ASC_MODE_INI;
++     }
++ 
+++    if (s->asc_mode == ESP_ASC_MODE_INI && (phase == STAT_MO ||
+++                                            phase == STAT_CD)) {
+++        /* Selected, but the target hasn't got its command yet */
+++        s->current_dev = scsi_device_find(&s->bus, 0, esp_target(s), 0);
+++    }
+++
+++    /*
+++     * Not in the stream. In a command the guest wants the count and not the
+++     * chip's ID, which it reads when it looks for the chip.
+++     */
+++    s->tchi_written = s->asc_mode == ESP_ASC_MODE_INI || s->wregs[ESP_TCHI];
+++
++     s->mig_version_id = vmstate_esp.version_id;
++     return 0;
++ }
++@@ -1622,10 +1653,166 @@ static const VMStateDescription vmstate_esp_irq_pending = {
++     },
++ };
++ 
+++/* What can wait for the DMA engine, by the number that is saved */
+++static void (*const esp_dma_cbs[])(ESPState *s) = {
+++    NULL,
+++    handle_satn,
+++    handle_s_without_atn,
+++    handle_satn_stop,
+++    handle_ti,
+++    esp_target_send_data,
+++};
+++
+++/*
+++ * async_buf of a write that came with the VM: the request has its buffer only
+++ * when its device is loaded too, so this is done last. The device doesn't save
+++ * what the guest has sent already of the data of MODE SELECT and the like.
+++ */
+++static void esp_restore_async_buf(ESPState *s)
+++{
+++    SCSIRequest *req = s->current_req;
+++    uint8_t *buf;
+++
+++    if (!s->async_len || s->async_buf) {
+++        return;
+++    }
+++    buf = req ? scsi_req_get_buf(req) : NULL;
+++    if (!buf || req->cmd.mode != SCSI_XFER_TO_DEV ||
+++        s->mig_async_pos + s->async_len > req->cmd.xfer) {
+++        /* The stream was wrong, or the device didn't save the request */
+++        s->async_len = 0;
+++        return;
+++    }
+++    if (s->mig_async_pos) {
+++        memcpy(buf, s->async_own, s->mig_async_pos);
+++    }
+++    g_clear_pointer(&s->async_own, g_free);
+++    s->async_buf = buf + s->mig_async_pos;
+++}
+++
+++static void esp_vm_state_change(void *opaque, bool running, RunState state)
+++{
+++    ESPState *s = opaque;
+++
+++    if (running) {
+++        esp_restore_async_buf(s);
+++    }
+++}
+++
+++/*
+++ * A transfer under way: the data that waits for the guest, or the room for
+++ * what the guest has yet to send and what is there already. The controller
+++ * saves the data itself, as the devices only do for reads and writes. Also a
+++ * command that waits for the DMA engine.
+++ *
+++ * An older QEMU doesn't know this and refuses the VM. It would lose the
+++ * command without a word.
+++ */
+++static bool esp_transfer_needed(void *opaque)
+++{
+++    ESPState *s = ESP(opaque);
+++
+++    return s->async_len || s->dma_cb || s->lun_from_cdb;
+++}
+++
+++static int esp_transfer_pre_save(void *opaque)
+++{
+++    ESPState *s = ESP(opaque);
+++
+++    /* Loaded, never started, and saved again */
+++    esp_restore_async_buf(s);
+++
+++    s->mig_async_pos = 0;
+++    s->mig_async_size = 0;
+++    s->mig_async_data = NULL;
+++    if (s->async_len && esp_get_phase(s) == STAT_DO) {
+++        s->mig_async_data = scsi_req_get_buf(s->current_req);
+++        s->mig_async_pos = s->async_buf - s->mig_async_data;
+++        s->mig_async_size = s->mig_async_pos;
+++    } else if (s->async_len) {
+++        s->mig_async_data = s->async_buf;
+++        s->mig_async_size = s->async_len;
+++    }
+++
+++    s->mig_dma_cb = 0;
+++    for (int i = 1; i < ARRAY_SIZE(esp_dma_cbs); i++) {
+++        if (s->dma_cb == esp_dma_cbs[i]) {
+++            s->mig_dma_cb = i;
+++        }
+++    }
+++    return 0;
+++}
+++
+++static void esp_transfer_post_save(void *opaque)
+++{
+++    ESPState *s = ESP(opaque);
+++
+++    s->mig_async_data = NULL;
+++}
+++
+++static int esp_transfer_pre_load(void *opaque)
+++{
+++    ESPState *s = ESP(opaque);
+++
+++    s->mig_async_data = NULL;
+++    return 0;
+++}
+++
+++static bool esp_transfer_size_valid(void *opaque, int version_id)
+++{
+++    ESPState *s = ESP(opaque);
+++
+++    /* More than any device moves at a time */
+++    if (s->async_len > 16 * MiB || s->mig_async_pos > 16 * MiB) {
+++        return false;
+++    }
+++    return s->mig_async_size == (esp_get_phase(s) == STAT_DO ?
+++                                 s->mig_async_pos : s->async_len);
+++}
+++
+++static int esp_transfer_post_load(void *opaque, int version_id)
+++{
+++    ESPState *s = ESP(opaque);
+++
+++    if (s->mig_dma_cb >= ARRAY_SIZE(esp_dma_cbs)) {
+++        return -EINVAL;
+++    }
+++    s->dma_cb = esp_dma_cbs[s->mig_dma_cb];
+++
+++    g_free(s->async_own);
+++    s->async_own = g_steal_pointer(&s->mig_async_data);
+++    /* Data for the guest is read from here, see also esp_restore_async_buf() */
+++    s->async_buf = esp_get_phase(s) == STAT_DO ? NULL : s->async_own;
+++    return 0;
+++}
+++
+++static const VMStateDescription vmstate_esp_transfer = {
+++    .name = "esp/transfer",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = esp_transfer_needed,
+++    .pre_save = esp_transfer_pre_save,
+++    .post_save = esp_transfer_post_save,
+++    .pre_load = esp_transfer_pre_load,
+++    .post_load = esp_transfer_post_load,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT8(mig_dma_cb, ESPState),
+++        VMSTATE_BOOL(lun_from_cdb, ESPState),
+++        VMSTATE_UINT32(async_len, ESPState),
+++        VMSTATE_UINT32(mig_async_pos, ESPState),
+++        VMSTATE_UINT32(mig_async_size, ESPState),
+++        VMSTATE_VALIDATE("size of the data", esp_transfer_size_valid),
+++        VMSTATE_VBUFFER_ALLOC_UINT32(mig_async_data, ESPState, 0, NULL,
+++                                     mig_async_size),
+++        VMSTATE_END_OF_LIST()
+++    },
+++};
+++
++ const VMStateDescription vmstate_esp = {
++     .name = "esp",
++     .version_id = 8,
++     .minimum_version_id = 3,
+++    .pre_load = esp_pre_load,
++     .post_load = esp_post_load,
++     .fields = (const VMStateField[]) {
++         VMSTATE_BUFFER(rregs, ESPState),
++@@ -1661,6 +1848,7 @@ const VMStateDescription vmstate_esp = {
++     },
++     .subsections = (const VMStateDescription * const []) {
++         &vmstate_esp_irq_pending,
+++        &vmstate_esp_transfer,
++         NULL
++     },
++ };
++@@ -1879,6 +2067,7 @@ static void esp_finalize(Object *obj)
++     fifo8_destroy(&s->fifo);
++     fifo8_destroy(&s->cmdfifo);
++     timer_free(s->irq_timer);
+++    g_free(s->async_own);
++ }
++ 
++ static void esp_init(Object *obj)
++@@ -1891,10 +2080,28 @@ static void esp_init(Object *obj)
++     s->irq_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, esp_irq_timer_cb, s);
++ }
++ 
+++static void esp_realize(DeviceState *dev, Error **errp)
+++{
+++    ESPState *s = ESP(dev);
+++
+++    s->vmstate = qdev_add_vm_change_state_handler(dev, esp_vm_state_change,
+++                                                  NULL, s);
+++}
+++
+++static void esp_unrealize(DeviceState *dev)
+++{
+++    ESPState *s = ESP(dev);
+++
+++    qemu_del_vm_change_state_handler(s->vmstate);
+++}
+++
++ static void esp_class_init(ObjectClass *klass, const void *data)
++ {
++     DeviceClass *dc = DEVICE_CLASS(klass);
++ 
+++    dc->realize = esp_realize;
+++    dc->unrealize = esp_unrealize;
+++
++     /* internal device for sysbusesp/pciespscsi, not user-creatable */
++     dc->user_creatable = false;
++     set_bit(DEVICE_CATEGORY_STORAGE, dc->categories);
++diff --git a/include/hw/scsi/esp.h b/include/hw/scsi/esp.h
++index ca83b51..702e218 100644
++--- a/include/hw/scsi/esp.h
+++++ b/include/hw/scsi/esp.h
++@@ -62,6 +62,8 @@ struct ESPState {
++ 
++     uint32_t async_len;
++     uint8_t *async_buf;
+++    uint8_t *async_own;     /* came with the VM, see esp_transfer_post_load() */
+++    VMChangeStateEntry *vmstate;
++ 
++     ESPDMAMemoryReadWriteFunc dma_memory_read;
++     ESPDMAMemoryReadWriteFunc dma_memory_write;
++@@ -80,6 +82,12 @@ struct ESPState {
++     uint32_t mig_cmdlen;
++ 
++     uint8_t mig_ti_cmd;
+++
+++    /* Only while a transfer is saved or loaded, see vmstate_esp_transfer */
+++    uint32_t mig_async_pos;
+++    uint32_t mig_async_size;
+++    uint8_t *mig_async_data;
+++    uint8_t mig_dma_cb;
++ };
++ 
++ #define TYPE_SYSBUS_ESP "sysbus-esp"
+diff --git a/debian/patches/wsh/0569-hw-scsi-esp-pci-take-the-open-command-back-after-a-m.patch b/debian/patches/wsh/0569-hw-scsi-esp-pci-take-the-open-command-back-after-a-m.patch
+new file mode 100644
+index 0000000..02baa4e
+--- /dev/null
++++ b/debian/patches/wsh/0569-hw-scsi-esp-pci-take-the-open-command-back-after-a-m.patch
+@@ -0,0 +1,78 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] hw/scsi/esp-pci: take the open command back after a migration
++
++The bus of the Am53C974 cards had no load_request, so the controller didn't know
++about the request that came with the VM: a command under way was lost. When the
++guest then reset the bus, QEMU crashed, as the request had no controller
++(esp_request_cancelled() on NULL).
++
++Use the one of the other ESPs. The FAS366 had a copy of it.
++
++The fault is in QEMU too.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/scsi/esp-pci.c b/hw/scsi/esp-pci.c
++index b31ccdb..c4aed2e 100644
++--- a/hw/scsi/esp-pci.c
+++++ b/hw/scsi/esp-pci.c
++@@ -378,6 +378,7 @@ static const struct SCSIBusInfo esp_pci_scsi_info = {
++     .max_target = ESP_MAX_DEVS,
++     .max_lun = 7,
++ 
+++    .load_request = esp_load_request,
++     .transfer_data = esp_transfer_data,
++     .complete = esp_command_complete,
++     .cancel = esp_request_cancelled,
++diff --git a/hw/scsi/esp.c b/hw/scsi/esp.c
++index d91c38d..0c57318 100644
++--- a/hw/scsi/esp.c
+++++ b/hw/scsi/esp.c
++@@ -1924,7 +1924,7 @@ static uint64_t sysbus_esp_pdma_read(void *opaque, hwaddr addr,
++     return val;
++ }
++ 
++-static void *esp_load_request(QEMUFile *f, SCSIRequest *req)
+++void *esp_load_request(QEMUFile *f, SCSIRequest *req)
++ {
++     ESPState *s = container_of(req->bus, ESPState, bus);
++ 
++diff --git a/hw/scsi/fas366.c b/hw/scsi/fas366.c
++index 488839b..88ba45a 100644
++--- a/hw/scsi/fas366.c
+++++ b/hw/scsi/fas366.c
++@@ -176,21 +176,12 @@ static const MemoryRegionOps fas366_regs_ops = {
++     .valid.max_access_size = 1,
++ };
++ 
++-static void *fas366_load_request(QEMUFile *f, SCSIRequest *req)
++-{
++-    ESPState *s = container_of(req->bus, ESPState, bus);
++-
++-    scsi_req_ref(req);
++-    s->current_req = req;
++-    return s;
++-}
++-
++ static const struct SCSIBusInfo fas366_scsi_info = {
++     .tcq = false,
++     .max_target = FAS366_TARGETS - 1,
++     .max_lun = 7,
++ 
++-    .load_request = fas366_load_request,
+++    .load_request = esp_load_request,
++     .transfer_data = esp_transfer_data,
++     .complete = esp_command_complete,
++     .cancel = esp_request_cancelled,
++diff --git a/include/hw/scsi/esp.h b/include/hw/scsi/esp.h
++index 702e218..762aff2 100644
++--- a/include/hw/scsi/esp.h
+++++ b/include/hw/scsi/esp.h
++@@ -201,6 +201,7 @@ void esp_dma_enable(ESPState *s, int irq, int level);
++ void esp_request_cancelled(SCSIRequest *req);
++ void esp_command_complete(SCSIRequest *req, size_t resid);
++ void esp_transfer_data(SCSIRequest *req, uint32_t len);
+++void *esp_load_request(QEMUFile *f, SCSIRequest *req);
++ void esp_hard_reset(ESPState *s);
++ uint64_t esp_reg_read(ESPState *s, uint32_t saddr);
++ void esp_reg_write(ESPState *s, uint32_t saddr, uint64_t val);
+diff --git a/debian/patches/wsh/0570-hw-scsi-esp-know-after-a-migration-whether-the-DMA-i.patch b/debian/patches/wsh/0570-hw-scsi-esp-know-after-a-migration-whether-the-DMA-i.patch
+new file mode 100644
+index 0000000..76dd9b6
+--- /dev/null
++++ b/debian/patches/wsh/0570-hw-scsi-esp-know-after-a-migration-whether-the-DMA-i.patch
+@@ -0,0 +1,92 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] hw/scsi/esp: know after a migration whether the DMA is enabled
++
++The ESP learns from the DMA engine when the guest enables the DMA, and doesn't
++save it. The engines save their registers but didn't tell the ESP after a load.
++The FAS366 and the Am53C974 start with the DMA off: a guest that had enabled it
++before the migration and gave the command afterwards waited forever, as the
++engine reports changes only. The sun4m machines start with it on: a command that
++the guest gave before it enabled the DMA ran at once, to the wrong address.
++
++Set it from the engine's register after the load.
++
++The fault is in QEMU too, for the sun4m machines and the Am53C974 cards.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/dma/sparc32_dma.c b/hw/dma/sparc32_dma.c
++index 873fa39..39360aa 100644
++--- a/hw/dma/sparc32_dma.c
+++++ b/hw/dma/sparc32_dma.c
++@@ -389,10 +389,20 @@ static void sparc32_dma_device_reset(DeviceState *d)
++     }
++ }
++ 
+++static int sparc32_dma_device_post_load(void *opaque, int version_id)
+++{
+++    DMADeviceState *s = opaque;
+++
+++    /* The ESP only hears of a change of this bit, and doesn't save it */
+++    qemu_set_irq(s->gpio[GPIO_DMA], !!(s->dmaregs[0] & DMA_EN));
+++    return 0;
+++}
+++
++ static const VMStateDescription vmstate_sparc32_dma_device = {
++     .name ="sparc32_dma",
++     .version_id = 2,
++     .minimum_version_id = 2,
+++    .post_load = sparc32_dma_device_post_load,
++     .fields = (const VMStateField[]) {
++         VMSTATE_UINT32_ARRAY(dmaregs, DMADeviceState, DMA_REGS),
++         VMSTATE_END_OF_LIST()
++diff --git a/hw/scsi/esp-pci.c b/hw/scsi/esp-pci.c
++index c4aed2e..459b4ea 100644
++--- a/hw/scsi/esp-pci.c
+++++ b/hw/scsi/esp-pci.c
++@@ -359,11 +359,21 @@ static void esp_pci_hard_reset(DeviceState *dev)
++     pci->dma_regs[DMA_WMAC] = 0xfffffffd;
++ }
++ 
+++static int esp_pci_post_load(void *opaque, int version_id)
+++{
+++    PCIESPState *pci = opaque;
+++
+++    /* START enables the DMA, and only IDLE disables it */
+++    pci->esp.dma_enabled = (pci->dma_regs[DMA_CMD] & DMA_CMD_MASK) != 0;
+++    return 0;
+++}
+++
++ static const VMStateDescription vmstate_esp_pci_scsi = {
++     .name = "pciespscsi",
++     .version_id = 2,
++     .minimum_version_id = 1,
++     .pre_save = esp_pre_save,
+++    .post_load = esp_pci_post_load,
++     .fields = (const VMStateField[]) {
++         VMSTATE_PCI_DEVICE(parent_obj, PCIESPState),
++         VMSTATE_BUFFER_UNSAFE(dma_regs, PCIESPState, 0, 8 * sizeof(uint32_t)),
++diff --git a/hw/scsi/fas366.c b/hw/scsi/fas366.c
++index 88ba45a..b241c6b 100644
++--- a/hw/scsi/fas366.c
+++++ b/hw/scsi/fas366.c
++@@ -246,11 +246,20 @@ static const Property fas366_properties[] = {
++                      MemoryRegion *),
++ };
++ 
+++static int fas366_post_load(void *opaque, int version_id)
+++{
+++    SunFAS366State *s = opaque;
+++
+++    s->esp.dma_enabled = !!(s->csr & CSR_ENDVMA);
+++    return 0;
+++}
+++
++ static const VMStateDescription vmstate_fas366 = {
++     .name = TYPE_SUN_FAS366,
++     .version_id = 1,
++     .minimum_version_id = 1,
++     .pre_save = esp_pre_save,
+++    .post_load = fas366_post_load,
++     .fields = (const VMStateField[]) {
++         VMSTATE_BOOL(fas_irq, SunFAS366State),
++         VMSTATE_UINT32(csr, SunFAS366State),
+diff --git a/debian/patches/wsh/0571-hw-scsi-esp-go-on-with-a-command-from-an-older-QEMU.patch b/debian/patches/wsh/0571-hw-scsi-esp-go-on-with-a-command-from-an-older-QEMU.patch
+new file mode 100644
+index 0000000..6bacde3
+--- /dev/null
++++ b/debian/patches/wsh/0571-hw-scsi-esp-go-on-with-a-command-from-an-older-QEMU.patch
+@@ -0,0 +1,184 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] hw/scsi/esp: go on with a command from an older QEMU
++
++A snapshot of an older QEMU has the request of a transfer under way and nothing
++about its data. It loaded, and the command was lost.
++
++Send such a command again when the VM starts, as the guest has no status for it
++yet. Of a read the part that the guest has is left out. A write is sent again
++only when the guest has not sent any of its data. The others are left to the
++guest's timeout, as before.
++
++The guest has had the interrupt for a transfer that was done, so the data then
++waits without another. A transfer that waited for the DMA waits on.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/scsi/esp.c b/hw/scsi/esp.c
++index 0c57318..f1cf92f 100644
++--- a/hw/scsi/esp.c
+++++ b/hw/scsi/esp.c
++@@ -403,6 +403,8 @@ static void do_command_phase(ESPState *s)
++         return;
++     }
++ 
+++    s->async_skip = 0;
+++    s->async_quiet = false;
++     s->current_req = scsi_req_new(current_lun, 0, s->lun, buf, cmdlen, s);
++     datalen = scsi_req_enqueue(s->current_req);
++     s->ti_size = datalen;
++@@ -1102,6 +1104,22 @@ void esp_transfer_data(SCSIRequest *req, uint32_t len)
++     s->async_buf = scsi_req_get_buf(req);
++     g_clear_pointer(&s->async_own, g_free);
++ 
+++    if (s->async_skip) {
+++        uint32_t skip = MIN(s->async_skip, len);
+++
+++        s->async_skip -= skip;
+++        s->async_buf += skip;
+++        s->async_len -= skip;
+++        if (!s->async_len) {
+++            esp_req_continue(s);
+++            return;
+++        }
+++    }
+++    if (s->async_quiet) {
+++        s->async_quiet = false;
+++        return;
+++    }
+++
++     if (!s->data_ready) {
++         s->data_ready = true;
++ 
++@@ -1573,6 +1591,8 @@ static int esp_pre_load(void *opaque)
++     s->current_dev = NULL;
++     s->async_len = 0;
++     s->async_buf = NULL;
+++    s->async_skip = 0;
+++    s->async_quiet = false;
++     s->dma_cb = NULL;
++     s->lun_from_cdb = false;
++     return 0;
++@@ -1690,12 +1710,69 @@ static void esp_restore_async_buf(ESPState *s)
++     s->async_buf = buf + s->mig_async_pos;
++ }
++ 
+++/*
+++ * An older QEMU sends the request of a transfer under way and not a word about
+++ * its data, or that the disk was still at work on it. Nothing would go on here.
+++ * Do the command again: the guest has no status yet. A read leaves out what the
+++ * guest has; a write must not have started. (The guest's driver gives up on the
+++ * others after a while, and tries again.)
+++ */
+++static void esp_restart(ESPState *s)
+++{
+++    SCSIRequest *req = s->current_req;
+++    uint8_t phase = esp_get_phase(s);
+++    uint8_t cdb[SCSI_CMD_BUF_SIZE];
+++    int32_t ti_size = s->ti_size, datalen;
+++    bool moving = s->rregs[ESP_CMD] == (CMD_TI | CMD_DMA) && esp_get_tc(s);
+++    SCSIDevice *dev;
+++    uint32_t lun;
+++
+++    if (!s->req_loaded) {
+++        return;
+++    }
+++    s->req_loaded = false;
+++    if (!req || req->retry || req->aiocb || s->async_len ||
+++        fifo8_num_used(&s->fifo) >= 2 || req->ops == &scsi_generic_req_ops) {
+++        return;
+++    }
+++    if (!(phase == STAT_DI && ti_size > 0) &&
+++        !(phase == STAT_DO && ti_size == -(int64_t)req->cmd.xfer)) {
+++        return;
+++    }
+++
+++    dev = req->dev;
+++    lun = req->lun;
+++    memcpy(cdb, req->cmd.buf, sizeof(cdb));
+++    scsi_req_cancel(req);
+++
+++    s->current_dev = dev;
+++    s->current_req = scsi_req_new(dev, 0, lun, cdb, sizeof(cdb), s);
+++    datalen = scsi_req_enqueue(s->current_req);
+++    if (!s->current_req || !datalen) {
+++        return;
+++    }
+++    s->ti_size = ti_size;
+++    s->async_skip = phase == STAT_DI && datalen > ti_size ? datalen - ti_size
+++                                                          : 0;
+++    /*
+++     * Only a DMA transfer that has more to move goes on by itself, when the DMA
+++     * is enabled. The guest has had the interrupt for all others.
+++     */
+++    s->async_quiet = !moving || !s->dma_enabled;
+++    if (moving && !s->dma_enabled) {
+++        s->dma_cb = handle_ti;
+++    }
+++    trace_esp_restart(cdb[0], s->async_skip);
+++    scsi_req_continue(s->current_req);
+++}
+++
++ static void esp_vm_state_change(void *opaque, bool running, RunState state)
++ {
++     ESPState *s = opaque;
++ 
++     if (running) {
++         esp_restore_async_buf(s);
+++        esp_restart(s);
++     }
++ }
++ 
++@@ -1712,7 +1789,8 @@ static bool esp_transfer_needed(void *opaque)
++ {
++     ESPState *s = ESP(opaque);
++ 
++-    return s->async_len || s->dma_cb || s->lun_from_cdb;
+++    return s->async_len || s->dma_cb || s->lun_from_cdb || s->async_skip ||
+++           s->async_quiet;
++ }
++ 
++ static int esp_transfer_pre_save(void *opaque)
++@@ -1799,6 +1877,8 @@ static const VMStateDescription vmstate_esp_transfer = {
++         VMSTATE_UINT8(mig_dma_cb, ESPState),
++         VMSTATE_BOOL(lun_from_cdb, ESPState),
++         VMSTATE_UINT32(async_len, ESPState),
+++        VMSTATE_UINT32(async_skip, ESPState),
+++        VMSTATE_BOOL(async_quiet, ESPState),
++         VMSTATE_UINT32(mig_async_pos, ESPState),
++         VMSTATE_UINT32(mig_async_size, ESPState),
++         VMSTATE_VALIDATE("size of the data", esp_transfer_size_valid),
++@@ -1930,6 +2010,7 @@ void *esp_load_request(QEMUFile *f, SCSIRequest *req)
++ 
++     scsi_req_ref(req);
++     s->current_req = req;
+++    s->req_loaded = true;
++     return s;
++ }
++ 
++diff --git a/hw/scsi/trace-events b/hw/scsi/trace-events
++index 36fbb4c..1903480 100644
++--- a/hw/scsi/trace-events
+++++ b/hw/scsi/trace-events
++@@ -160,6 +160,7 @@ esp_error_fifo_overrun(void) "FIFO overrun"
++ esp_error_unhandled_command(uint32_t val) "unhandled command (0x%2.2x)"
++ esp_error_invalid_write(uint32_t val, uint32_t addr) "invalid write of 0x%02x at [0x%x]"
++ esp_req_continue_later(void) "The VM is stopped"
+++esp_restart(uint8_t op, uint32_t skip) "command 0x%2.2x, %u bytes to skip"
++ esp_raise_irq(void) "Raise IRQ"
++ esp_raise_irq_delayed(int64_t ns) "Raise IRQ in %" PRId64 " ns"
++ esp_lower_irq(void) "Lower IRQ"
++diff --git a/include/hw/scsi/esp.h b/include/hw/scsi/esp.h
++index 762aff2..4159987 100644
++--- a/include/hw/scsi/esp.h
+++++ b/include/hw/scsi/esp.h
++@@ -63,6 +63,9 @@ struct ESPState {
++     uint32_t async_len;
++     uint8_t *async_buf;
++     uint8_t *async_own;     /* came with the VM, see esp_transfer_post_load() */
+++    uint32_t async_skip;    /* the guest has this much of a repeated read */
+++    bool async_quiet;       /* take a repeated command's data, do no more */
+++    bool req_loaded;        /* current_req came with the VM */
++     VMChangeStateEntry *vmstate;
++ 
++     ESPDMAMemoryReadWriteFunc dma_memory_read;
+diff --git a/debian/patches/wsh/0572-tests-qtest-test-open-SCSI-commands-of-the-ESP-famil.patch b/debian/patches/wsh/0572-tests-qtest-test-open-SCSI-commands-of-the-ESP-famil.patch
+new file mode 100644
+index 0000000..f6accda
+--- /dev/null
++++ b/debian/patches/wsh/0572-tests-qtest-test-open-SCSI-commands-of-the-ESP-famil.patch
+@@ -0,0 +1,1102 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test open SCSI commands of the ESP family in a migration
++
++Move the VM in the middle of a command, at named points of the DMA and the PIO
++transfers in both directions, and check the data, the residue, the interrupts
++and the disk. For the Ultra 2, the SPARCstation 5, the Am53C974 cards, the
++Quadra 800 and the Magnum; to another QEMU, twice without running in between,
++by Proxmox VE's snapshot, with savevm and loadvm, and with only a stop. The disk
++is slow, so that it is still at work when the VM stops.
++
++QTEST_QEMU_BINARY_DST takes another QEMU to move to. With -m slow the VM moves
++at every register access of a command.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/esp-migrate-test.c b/tests/qtest/esp-migrate-test.c
++new file mode 100644
++index 0000000..8a90028
++--- /dev/null
+++++ b/tests/qtest/esp-migrate-test.c
++@@ -0,0 +1,1035 @@
+++/*
+++ * QTest: SCSI commands of the ESP family that are open in a migration or a
+++ * snapshot with RAM
+++ *
+++ * The test is the guest's driver. It takes a command through the controller's
+++ * registers, moves the VM to another QEMU at some point of it, goes on there
+++ * and checks the data, the bytes left, the interrupts and the status. The
+++ * disk's rate is limited in the first QEMU and the test holds the clock, so
+++ * a disk is still busy at the points called "busy".
+++ *
+++ * QTEST_QEMU_BINARY_DST can name another QEMU for the second half.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++#include "qemu/cutils.h"
+++#include "qemu/units.h"
+++#include "qobject/qdict.h"
+++
+++#define ESP_TCLO        0x0
+++#define ESP_TCMID       0x1
+++#define ESP_FIFO        0x2
+++#define ESP_CMD         0x3
+++#define ESP_RSTAT       0x4
+++#define ESP_WBUSID      0x4
+++#define ESP_RINTR       0x5
+++#define ESP_TCHI        0xe
+++
+++#define CMD_DMA         0x80
+++#define CMD_BUSRESET    0x03
+++#define CMD_TI          0x10
+++#define CMD_ICCS        0x11
+++#define CMD_MSGACC      0x12
+++#define CMD_SELATN      0x42
+++#define CMD_SELATNS     0x43
+++
+++#define STAT_DO         0x00
+++#define STAT_DI         0x01
+++#define STAT_CD         0x02
+++#define STAT_ST         0x03
+++#define STAT_MO         0x06
+++#define STAT_PHASE      0x07
+++#define STAT_INT        0x80
+++
+++#define INTR_FC         0x08
+++#define INTR_BS         0x10
+++#define INTR_DC         0x20
+++#define INTR_RST        0x80
+++
+++/* The sun4m and FAS366 DMA engines */
+++#define DMA_INTR        0x001
+++#define DMA_INTEN       0x010
+++#define DMA_RESET       0x080
+++#define DMA_WRITE       0x100
+++#define DMA_ENABLE      0x200
+++
+++/* Where things are in RAM */
+++#define TABLE           0x100000
+++#define CMDBUF          0x200000
+++#define DATABUF         0x202000
+++
+++/* The disk moves 256 sectors, 256, and then the rest */
+++#define SECTORS         600
+++#define CHUNK           (128 * KiB)
+++#define LENGTH          (SECTORS * 512)
+++#define MORE            100     /* asked for, but not in the command */
+++#define IMAGE_SIZE      (1 * MiB)
+++
+++typedef struct Hba Hba;
+++
+++typedef struct Board {
+++    const char *name;
+++    const char *arch;
+++    const char *machine;
+++    const char *args;
+++    uint64_t regs;
+++    int shift;
+++    int id;             /* the target */
+++    bool fas366;        /* a pad byte after each byte in the FIFO */
+++    uint64_t pdma;      /* a port that the CPU moves the DMA data through */
+++    void (*init)(Hba *h);
+++    void (*dma)(Hba *h, uint8_t cmd, uint32_t addr, uint32_t len, bool in);
+++    bool (*irq)(Hba *h);
+++} Board;
+++
+++typedef enum How {
+++    MIGRATE,            /* to a file, and into a new QEMU */
+++    TWICE,              /* the same, and on from there before it runs */
+++    STATE,              /* savevm-start, and -loadstate in a new QEMU */
+++    SAVEVM,             /* savevm and loadvm in the same QEMU */
+++    STOP,               /* only stop and go on */
+++    STAY,               /* nothing: the test itself is right */
+++} How;
+++
+++struct Hba {
+++    const Board *b;
+++    QTestState *qts;
+++    How how;
+++    const char *mark;   /* move the VM here */
+++    int at;             /* or at this register access */
+++    int accesses;
+++    bool enable_first;  /* enable the DMA engine before the command */
+++    bool moved;
+++    char *image;
+++    uint8_t *disk;      /* what the image must have in it at the end */
+++};
+++
+++static char *prom;
+++
+++/* The VM */
+++
+++static void start(Hba *h, const char *var, bool slow, const char *extra)
+++{
+++    g_autofree char *drive = NULL, *args = NULL;
+++
+++    if (h->how == SAVEVM) {
+++        drive = g_strdup_printf("-drive if=none,id=d,format=qcow2,file=%s",
+++                                h->image);
+++    } else {
+++        drive = g_strdup_printf("-drive if=none,id=d,format=raw,file=%s%s",
+++                                h->image,
+++                                slow ? ",throttling.iops-total=10" : "");
+++    }
+++    args = g_strdup_printf("-machine %s -nodefaults %s%s %s %s "
+++                           "-device scsi-hd,drive=d,scsi-id=%d %s",
+++                           h->b->machine, strstr(h->b->machine, "ultra2") ?
+++                           "-bios " : "", strstr(h->b->machine, "ultra2") ?
+++                           prom : "", h->b->args, drive, h->b->id, extra);
+++    h->qts = qtest_init_ext(var, args, NULL, true);
+++}
+++
+++static void wait_status(Hba *h, const char *cmd, const char *want)
+++{
+++    for (int i = 0; i < 3000; i++) {
+++        QDict *rsp = qtest_qmp_assert_success_ref(h->qts, "{'execute': %s}",
+++                                                  cmd);
+++        const char *status = qdict_get_try_str(rsp, "status");
+++        bool done = !g_strcmp0(status, want);
+++
+++        g_assert_true(done || g_strcmp0(status, "failed"));
+++        qobject_unref(rsp);
+++        if (done) {
+++            return;
+++        }
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_not_reached();
+++}
+++
+++static void hmp(Hba *h, const char *cmd)
+++{
+++    g_autofree char *out = qtest_hmp(h->qts, "%s", cmd);
+++
+++    g_assert_cmpstr(out, ==, "");
+++}
+++
+++/* To a file, and into a new QEMU, which runs or doesn't */
+++static void migrate(Hba *h, bool run)
+++{
+++    g_autofree char *path = NULL, *uri = NULL, *incoming = NULL;
+++    int fd;
+++
+++    fd = g_file_open_tmp("esp-migrate-XXXXXX.mig", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    uri = g_strdup_printf("file:%s", path);
+++    qtest_qmp_assert_success(h->qts, "{'execute': 'migrate',"
+++                             " 'arguments': {'uri': %s}}", uri);
+++    wait_status(h, "query-migrate", "completed");
+++    qtest_quit(h->qts);
+++
+++    incoming = g_strdup_printf("%s -incoming %s", run ? "" : "-S", uri);
+++    start(h, "QTEST_QEMU_BINARY_DST", false, incoming);
+++    wait_status(h, "query-status", run ? "running" : "paused");
+++    unlink(path);
+++}
+++
+++/* Proxmox VE's snapshot with RAM */
+++static void save_state(Hba *h)
+++{
+++    g_autofree char *path = NULL, *extra = NULL;
+++    int fd = g_file_open_tmp("esp-migrate-XXXXXX.state", &path, NULL);
+++
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(ftruncate(fd, 1 * GiB), ==, 0);
+++    close(fd);
+++    qtest_qmp_assert_success(h->qts, "{'execute': 'savevm-start',"
+++                             " 'arguments': {'statefile': %s,"
+++                             " 'skip-vm-start': true}}", path);
+++    wait_status(h, "query-savevm", "completed");
+++    qtest_quit(h->qts);
+++
+++    extra = g_strdup_printf("-loadstate %s", path);
+++    start(h, "QTEST_QEMU_BINARY_DST", false, extra);
+++    wait_status(h, "query-status", "running");
+++    unlink(path);
+++}
+++
+++static void move_vm(Hba *h)
+++{
+++    g_assert_false(h->moved);
+++    h->moved = true;
+++
+++    if (h->how == SAVEVM) {
+++        hmp(h, "savevm here");
+++        hmp(h, "loadvm here");
+++        return;
+++    }
+++    if (h->how == STOP) {
+++        qtest_qmp_assert_success(h->qts, "{'execute': 'stop'}");
+++        qtest_qmp_assert_success(h->qts, "{'execute': 'cont'}");
+++        return;
+++    }
+++    if (h->how == STATE) {
+++        save_state(h);
+++        return;
+++    }
+++    if (h->how == TWICE) {
+++        migrate(h, false);
+++        migrate(h, false);
+++        qtest_qmp_assert_success(h->qts, "{'execute': 'cont'}");
+++        return;
+++    }
+++    migrate(h, true);
+++}
+++
+++static void mark(Hba *h, const char *name)
+++{
+++    if (h->mark && !h->moved && !strcmp(h->mark, name)) {
+++        move_vm(h);
+++    }
+++}
+++
+++/* The registers */
+++
+++static void access_reg(Hba *h)
+++{
+++    if (++h->accesses == h->at) {
+++        move_vm(h);
+++    }
+++}
+++
+++static uint8_t rd(Hba *h, int reg)
+++{
+++    uint64_t addr = h->b->regs + ((uint64_t)reg << h->b->shift);
+++
+++    access_reg(h);
+++    return h->b->regs < 0x10000 ? qtest_inb(h->qts, addr)
+++                                : qtest_readb(h->qts, addr);
+++}
+++
+++static void wr(Hba *h, int reg, uint8_t val)
+++{
+++    uint64_t addr = h->b->regs + ((uint64_t)reg << h->b->shift);
+++
+++    access_reg(h);
+++    if (h->b->regs < 0x10000) {
+++        qtest_outb(h->qts, addr, val);
+++    } else {
+++        qtest_writeb(h->qts, addr, val);
+++    }
+++}
+++
+++static void wr32(Hba *h, uint64_t addr, uint32_t val)
+++{
+++    access_reg(h);
+++    if (addr < 0x10000) {
+++        qtest_outl(h->qts, addr, val);
+++    } else {
+++        qtest_writel(h->qts, addr, val);
+++    }
+++}
+++
+++static void set_count(Hba *h, uint32_t len)
+++{
+++    wr(h, ESP_TCLO, len);
+++    wr(h, ESP_TCMID, len >> 8);
+++    wr(h, ESP_TCHI, len >> 16);
+++}
+++
+++static uint32_t get_count(Hba *h)
+++{
+++    uint32_t count = rd(h, ESP_TCLO);
+++
+++    count |= rd(h, ESP_TCMID) << 8;
+++    return count | rd(h, ESP_TCHI) << 16;
+++}
+++
+++/*
+++ * The command and the DMA engine's enable bit, in one order or the other. With
+++ * the command first the address comes in between: nothing may move before.
+++ */
+++static void go(Hba *h, uint8_t cmd, uint64_t csr, uint32_t val,
+++               uint64_t addr_reg, uint32_t addr)
+++{
+++    if (h->enable_first) {
+++        wr32(h, addr_reg, addr);
+++        wr32(h, csr, val);
+++        mark(h, "enabled");
+++        wr(h, ESP_CMD, cmd | CMD_DMA);
+++    } else {
+++        if (cmd == CMD_TI) {
+++            mark(h, "disabled");
+++        }
+++        wr(h, ESP_CMD, cmd | CMD_DMA);
+++        if (cmd == CMD_TI) {
+++            mark(h, "waits-for-dma");
+++        } else {
+++            mark(h, "select-waits-for-dma");
+++        }
+++        wr32(h, addr_reg, addr);
+++        wr32(h, csr, val);
+++    }
+++}
+++
+++/* Ultra 2: a FAS366 behind the SYSIO's IOMMU */
+++
+++#define SYSIO           0x1fe00000000ULL
+++#define FAS_DMA         0x1ffe8800000ULL
+++#define FAS_REGS        0x1ffe8810000ULL
+++
+++static void ultra2_init(Hba *h)
+++{
+++    for (int i = 0; i < 64; i++) {
+++        qtest_writeq(h->qts, TABLE + i * 8,
+++                     0x8000000000000002ULL | (CMDBUF + i * 8 * KiB));
+++    }
+++    qtest_writeq(h->qts, SYSIO + 0x2408, TABLE);
+++    qtest_writeq(h->qts, SYSIO + 0x2400, 1);
+++}
+++
+++static void ultra2_dma(Hba *h, uint8_t cmd, uint32_t addr, uint32_t len,
+++                       bool in)
+++{
+++    wr32(h, FAS_DMA, DMA_RESET);
+++    wr32(h, FAS_DMA, 0);
+++    set_count(h, len);
+++    wr32(h, FAS_DMA + 8, len);
+++    go(h, cmd, FAS_DMA, DMA_INTEN | DMA_ENABLE | (in ? DMA_WRITE : 0),
+++       FAS_DMA + 4, 0xff800000U + addr - CMDBUF);
+++}
+++
+++static bool ultra2_irq(Hba *h)
+++{
+++    return qtest_readl(h->qts, FAS_DMA) & DMA_INTR;
+++}
+++
+++/* sun4m: an ESP behind the DMA2 and the IOMMU */
+++
+++#define SS5_IOMMU       0x10000000ULL
+++#define SS5_DMA         0x78400000ULL
+++#define SS5_REGS        0x78800000ULL
+++
+++static void ss5_init(Hba *h)
+++{
+++    for (int i = 0; i < 128; i++) {
+++        qtest_writel(h->qts, TABLE + i * 4,
+++                     (CMDBUF + i * 4 * KiB) >> 4 | 0x6);
+++    }
+++    qtest_writel(h->qts, SS5_IOMMU + 4, TABLE >> 4);
+++    qtest_writel(h->qts, SS5_IOMMU, 1);
+++
+++    /* QEMU starts with the DMA on for the ESP and off in the register */
+++    qtest_writel(h->qts, SS5_DMA, DMA_ENABLE);
+++    qtest_writel(h->qts, SS5_DMA, 0);
+++}
+++
+++static void ss5_dma(Hba *h, uint8_t cmd, uint32_t addr, uint32_t len, bool in)
+++{
+++    if (!h->enable_first || cmd != CMD_TI) {
+++        wr32(h, SS5_DMA, DMA_INTEN);
+++    }
+++    set_count(h, len);
+++    go(h, cmd, SS5_DMA, DMA_INTEN | DMA_ENABLE | (in ? DMA_WRITE : 0),
+++       SS5_DMA + 4, 0xff000000U + addr - CMDBUF);
+++}
+++
+++static bool ss5_irq(Hba *h)
+++{
+++    return qtest_readl(h->qts, SS5_DMA) & DMA_INTR;
+++}
+++
+++/* The PCI cards with an Am53C974 */
+++
+++#define PCI_PORT        0xc000
+++#define PCI_DMA(r)      (PCI_PORT + 0x40 + (r) * 4)
+++
+++static void pci_init(Hba *h)
+++{
+++    qtest_outl(h->qts, 0xcf8, 0x80002010);
+++    qtest_outl(h->qts, 0xcfc, PCI_PORT);
+++    qtest_outl(h->qts, 0xcf8, 0x80002004);
+++    qtest_outw(h->qts, 0xcfc, 0x05);
+++}
+++
+++static void pci_dma(Hba *h, uint8_t cmd, uint32_t addr, uint32_t len, bool in)
+++{
+++    uint32_t dir = in ? 0x80 : 0;
+++
+++    wr32(h, PCI_DMA(0), dir);
+++    set_count(h, len);
+++    wr32(h, PCI_DMA(1), len);
+++    go(h, cmd, PCI_DMA(0), dir | 3, PCI_DMA(2), addr);
+++}
+++
+++static bool pci_irq(Hba *h)
+++{
+++    return qtest_inl(h->qts, PCI_DMA(5)) & 0x10;
+++}
+++
+++static const Board boards[] = {
+++    {
+++        .name = "ultra2", .arch = "sparc64", .machine = "ultra2",
+++        .args = "-m 512", .regs = FAS_REGS, .shift = 2, .id = 9,
+++        .fas366 = true, .init = ultra2_init, .dma = ultra2_dma,
+++        .irq = ultra2_irq,
+++    }, {
+++        .name = "ss5", .arch = "sparc", .machine = "SS-5",
+++        .args = "-m 32", .regs = SS5_REGS, .shift = 2, .id = 3,
+++        .init = ss5_init, .dma = ss5_dma, .irq = ss5_irq,
+++    }, {
+++        .name = "am53c974", .arch = "x86_64", .machine = "pc",
+++        .args = "-m 16 -device am53c974,addr=4", .regs = PCI_PORT,
+++        .shift = 2, .id = 0, .init = pci_init, .dma = pci_dma, .irq = pci_irq,
+++    }, {
+++        .name = "dc390", .arch = "x86_64", .machine = "pc",
+++        .args = "-m 16 -device dc390,addr=4", .regs = PCI_PORT,
+++        .shift = 2, .id = 0, .init = pci_init, .dma = pci_dma, .irq = pci_irq,
+++    }, {
+++        .name = "q800", .arch = "m68k", .machine = "q800", .args = "",
+++        .regs = 0x50010000, .shift = 4, .id = 0, .pdma = 0x50010100,
+++    }, {
+++        .name = "magnum", .arch = "mips64el", .machine = "magnum", .args = "",
+++        .regs = 0x80002000, .shift = 0, .id = 0,
+++    },
+++};
+++
+++/* The guest's driver */
+++
+++/* Waits for the interrupt; returns the phase, checks the interrupt register */
+++static uint8_t take_irq(Hba *h, uint8_t want)
+++{
+++    uint8_t stat = rd(h, ESP_RSTAT);
+++
+++    for (int i = 0; !(stat & STAT_INT); i++) {
+++        if (i == 300) {
+++            g_test_message("no interrupt: the command is lost");
+++        }
+++        g_assert_cmpint(i, <, 300);
+++        qtest_clock_step(h->qts, 10 * 1000 * 1000);
+++        g_usleep(1000);
+++        stat = h->b->regs < 0x10000 ?
+++               qtest_inb(h->qts, h->b->regs + (ESP_RSTAT << h->b->shift)) :
+++               qtest_readb(h->qts, h->b->regs + (ESP_RSTAT << h->b->shift));
+++    }
+++    g_assert_true(!h->b->irq || h->b->irq(h));
+++    g_assert_cmphex(rd(h, ESP_RINTR), ==, want);
+++    g_assert_false(h->b->irq && h->b->irq(h));
+++    return stat & STAT_PHASE;
+++}
+++
+++static void fifo_write(Hba *h, uint8_t val)
+++{
+++    wr(h, ESP_FIFO, val);
+++    if (h->b->fas366) {
+++        wr(h, ESP_FIFO, 0xff);
+++    }
+++}
+++
+++static uint8_t fifo_read(Hba *h)
+++{
+++    uint8_t val = rd(h, ESP_FIFO);
+++
+++    if (h->b->fas366) {
+++        rd(h, ESP_FIFO);
+++    }
+++    return val;
+++}
+++
+++static uint8_t select_target(Hba *h, const uint8_t *cdb, int len, bool dma)
+++{
+++    uint8_t msg = 0x80;
+++
+++    wr(h, ESP_WBUSID, h->b->id);
+++    if (dma) {
+++        qtest_memwrite(h->qts, CMDBUF, &msg, 1);
+++        qtest_memwrite(h->qts, CMDBUF + 1, cdb, len);
+++        h->b->dma(h, CMD_SELATN, CMDBUF, len + 1, false);
+++    } else {
+++        fifo_write(h, msg);
+++        for (int i = 0; i < len; i++) {
+++            fifo_write(h, cdb[i]);
+++        }
+++        wr(h, ESP_CMD, CMD_SELATN);
+++    }
+++    mark(h, "command-busy");
+++    return take_irq(h, INTR_BS | INTR_FC);
+++}
+++
+++static uint8_t get_status(Hba *h)
+++{
+++    uint8_t status;
+++
+++    mark(h, "status");
+++    wr(h, ESP_CMD, CMD_ICCS);
+++    take_irq(h, INTR_FC);
+++    status = rd(h, ESP_FIFO);
+++    g_assert_cmphex(rd(h, ESP_FIFO), ==, 0);
+++    wr(h, ESP_CMD, CMD_MSGACC);
+++    take_irq(h, INTR_DC);
+++    mark(h, "idle");
+++    return status;
+++}
+++
+++/* A part of the data by DMA. @more: ask for more than there is */
+++static uint8_t dma_part(Hba *h, uint32_t pos, uint32_t len, uint32_t more,
+++                        bool in)
+++{
+++    uint8_t phase;
+++
+++    h->b->dma(h, CMD_TI, DATABUF + pos, len + more, in);
+++    if (pos + len == CHUNK) {
+++        mark(h, "chunk-end-busy");
+++    } else if (pos < CHUNK && pos + len > CHUNK) {
+++        mark(h, "chunk-busy");
+++    } else if (pos + len == LENGTH) {
+++        mark(h, "last-busy");
+++    }
+++    phase = take_irq(h, INTR_BS);
+++    g_assert_cmpint(get_count(h), ==, more);
+++    return phase;
+++}
+++
+++/* The same through the Quadra's port, 16 bits at a time */
+++static uint8_t pdma_part(Hba *h, uint32_t pos, uint32_t len, bool in)
+++{
+++    set_count(h, len);
+++    wr(h, ESP_CMD, CMD_TI | CMD_DMA);
+++    for (int i = 0; i < len; i += 2) {
+++        access_reg(h);
+++        if (i == len / 4 * 2) {
+++            mark(h, "port");
+++        }
+++        if (in) {
+++            qtest_writew(h->qts, DATABUF + pos + i,
+++                         qtest_readw(h->qts, h->b->pdma));
+++        } else {
+++            qtest_writew(h->qts, h->b->pdma,
+++                         qtest_readw(h->qts, DATABUF + pos + i));
+++        }
+++    }
+++    return take_irq(h, INTR_BS);
+++}
+++
+++/* And through the FIFO: a byte at a time in, up to 16 at a time out */
+++static uint8_t pio_part(Hba *h, uint32_t pos, uint32_t len, bool in)
+++{
+++    uint8_t phase = 0xff;
+++
+++    while (len) {
+++        uint32_t n = in ? 1 : MIN(len, 16);
+++
+++        if (!in) {
+++            for (int i = 0; i < n; i++) {
+++                fifo_write(h, qtest_readb(h->qts, DATABUF + pos + i));
+++                if (i == 5) {
+++                    mark(h, "fifo");
+++                }
+++            }
+++        }
+++        wr(h, ESP_CMD, CMD_TI);
+++        if (in) {
+++            mark(h, "fifo");
+++        }
+++        phase = take_irq(h, INTR_BS);
+++        if (in) {
+++            qtest_writeb(h->qts, DATABUF + pos, fifo_read(h));
+++        }
+++        pos += n;
+++        len -= n;
+++    }
+++    return phase;
+++}
+++
+++static const uint8_t read_cdb[10] = {
+++    0x28, 0, 0, 0, 0, 8, 0, SECTORS >> 8, SECTORS & 0xff, 0
+++};
+++static const uint8_t write_cdb[10] = {
+++    0x2a, 0, 0, 0, 0, 8, 0, SECTORS >> 8, SECTORS & 0xff, 0
+++};
+++
+++/* For DMA: a part, an odd byte, up to the disk's next chunk, and the rest */
+++static const uint32_t parts[] = { 1000, 1, CHUNK - 1001, LENGTH - CHUNK };
+++static const uint32_t whole[] = { LENGTH };
+++static const uint32_t pio_parts[] = { 130, 382 };
+++
+++typedef enum Path { DMA_PARTS, DMA_WHOLE, DMA_PIO, PDMA, PIO } Path;
+++
+++static void rw(Hba *h, Path path, bool in)
+++{
+++    static const char *const names[] = { "part-1", "part-2", "part-3",
+++                                         "part-4" };
+++    bool dma = path <= DMA_PIO;
+++    uint32_t len = path <= DMA_WHOLE ? LENGTH : 512;
+++    const uint32_t *p = path == DMA_PARTS ? parts :
+++                        path == DMA_WHOLE ? whole : pio_parts;
+++    uint8_t *data = in ? h->disk + 8 * 512 : g_malloc(len);
+++    uint8_t cdb[10];
+++    uint32_t pos = 0;
+++    uint8_t phase;
+++
+++    memcpy(cdb, in ? read_cdb : write_cdb, sizeof(cdb));
+++    stw_be_p(cdb + 7, len / 512);
+++    if (!in) {
+++        for (int i = 0; i < len; i++) {
+++            data[i] = (i >> 9) * 7 + i * 3 + 1;
+++        }
+++        qtest_memwrite(h->qts, DATABUF, data, len);
+++        memcpy(h->disk + 8 * 512, data, len);
+++    }
+++
+++    phase = select_target(h, cdb, sizeof(cdb), dma);
+++    mark(h, "ready");
+++    for (int i = 0; pos < len; i++) {
+++        g_assert_cmphex(phase, ==, in ? STAT_DI : STAT_DO);
+++        if (path == PIO || (path == DMA_PIO && i == 1)) {
+++            phase = pio_part(h, pos, p[i], in);
+++        } else if (path == PDMA) {
+++            phase = pdma_part(h, pos, p[i], in);
+++        } else {
+++            phase = dma_part(h, pos, p[i], pos + p[i] == LENGTH && in ?
+++                             MORE : 0, in);
+++        }
+++        pos += p[i];
+++        mark(h, names[i]);
+++    }
+++    g_assert_cmphex(phase, ==, STAT_ST);
+++    g_assert_cmphex(get_status(h), ==, 0);
+++
+++    if (in) {
+++        g_autofree uint8_t *got = g_malloc(len + MORE);
+++
+++        qtest_memread(h->qts, DATABUF, got, len + MORE);
+++        g_assert_cmpmem(got, len, data, len);
+++        g_assert_true(buffer_is_zero(got + len, MORE));
+++    } else {
+++        g_free(data);
+++    }
+++}
+++
+++/* TEST UNIT READY through the FIFO: the first gets the unit attention */
+++static uint8_t test_unit_ready(Hba *h)
+++{
+++    static const uint8_t cdb[6];
+++
+++    g_assert_cmphex(select_target(h, cdb, sizeof(cdb), false), ==, STAT_ST);
+++    return get_status(h);
+++}
+++
+++/* Commands that the disk's or the bus's emulation answers from a buffer */
+++static void small(Hba *h, const uint8_t *cdb, int cdb_len, uint8_t *data,
+++                  uint32_t len, bool in)
+++{
+++    uint8_t phase;
+++
+++    if (!in) {
+++        qtest_memwrite(h->qts, DATABUF, data, len);
+++    }
+++    phase = select_target(h, cdb, cdb_len, false);
+++    mark(h, "ready");
+++    g_assert_cmphex(phase, ==, in ? STAT_DI : STAT_DO);
+++    phase = h->b->dma ? dma_part(h, 0, 6, 0, in) : pio_part(h, 0, 6, in);
+++    mark(h, "part-1");
+++    g_assert_cmphex(phase, ==, in ? STAT_DI : STAT_DO);
+++    phase = h->b->dma ? dma_part(h, 6, len - 6, 0, in)
+++                      : pio_part(h, 6, len - 6, in);
+++    g_assert_cmphex(phase, ==, STAT_ST);
+++    g_assert_cmphex(get_status(h), ==, 0);
+++    if (in) {
+++        qtest_memread(h->qts, DATABUF, data, len);
+++    }
+++}
+++
+++static void inquiry(Hba *h)
+++{
+++    static const uint8_t cdb[6] = { 0x12, 0, 0, 0, 36, 0 };
+++    Hba still = *h;
+++    uint8_t want[36], data[36];
+++
+++    still.mark = NULL;
+++    still.at = 0;
+++    small(&still, cdb, sizeof(cdb), want, sizeof(want), true);
+++    g_assert_cmphex(want[4], ==, 31);
+++    g_assert_false(buffer_is_zero(want + 8, 24));
+++    qtest_memset(h->qts, DATABUF, 0, sizeof(want));
+++
+++    small(h, cdb, sizeof(cdb), data, sizeof(data), true);
+++    g_assert_cmpmem(data, sizeof(data), want, sizeof(want));
+++}
+++
+++static void report_luns(Hba *h)
+++{
+++    static const uint8_t cdb[12] = { 0xa0, 0, 0, 0, 0, 0, 0, 0, 0, 16 };
+++    static const uint8_t want[16] = { 0, 0, 0, 8 };
+++    uint8_t data[16];
+++
+++    small(h, cdb, sizeof(cdb), data, sizeof(data), true);
+++    g_assert_cmpmem(data, sizeof(data), want, sizeof(want));
+++}
+++
+++/* The caching page with the write cache on: refused if a byte is wrong */
+++static void mode_select(Hba *h)
+++{
+++    static const uint8_t cdb[6] = { 0x15, 0x10, 0, 0, 24, 0 };
+++    uint8_t data[24] = { 0, 0, 0, 0, 0x08, 18, 0x04 };
+++
+++    small(h, cdb, sizeof(cdb), data, sizeof(data), false);
+++}
+++
+++/* Select with ATN and Stop, and the command after the move */
+++static void select_stop(Hba *h)
+++{
+++    wr(h, ESP_WBUSID, h->b->id);
+++    fifo_write(h, 0x80);
+++    wr(h, ESP_CMD, CMD_SELATNS);
+++    g_assert_cmphex(take_irq(h, INTR_BS | INTR_FC), ==, STAT_MO);
+++    mark(h, "message");
+++    fifo_write(h, 0x08);        /* NO OPERATION */
+++    wr(h, ESP_CMD, CMD_TI);
+++    g_assert_cmphex(take_irq(h, INTR_BS | INTR_FC), ==, STAT_CD);
+++    for (int i = 0; i < 6; i++) {
+++        fifo_write(h, 0);
+++        if (i == 2) {
+++            mark(h, "cdb");
+++        }
+++    }
+++    wr(h, ESP_CMD, CMD_TI);
+++    g_assert_cmphex(take_irq(h, INTR_BS), ==, STAT_ST);
+++    g_assert_cmphex(get_status(h), ==, 0);
+++}
+++
+++/* The guest gives up on a command that came with the VM: no harm in that */
+++static void bus_reset(Hba *h)
+++{
+++    select_target(h, read_cdb, sizeof(read_cdb), false);
+++    mark(h, "ready");
+++    wr(h, ESP_CMD, CMD_BUSRESET);
+++    g_assert_cmphex(rd(h, ESP_RINTR) & INTR_RST, ==, INTR_RST);
+++    g_assert_cmphex(test_unit_ready(h), ==, 2);
+++}
+++
+++/* A test */
+++
+++typedef enum Op {
+++    READ, WRITE, READ_WHOLE, WRITE_WHOLE, READ_PIO, WRITE_PIO,
+++    READ_DMA_PIO, WRITE_DMA_PIO, READ_PORT, WRITE_PORT,
+++    INQUIRY, REPORT_LUNS, MODE_SELECT, SELECT_STOP, BUS_RESET,
+++} Op;
+++
+++static const char *const op_names[] = {
+++    "read", "write", "read-whole", "write-whole", "read-pio", "write-pio",
+++    "read-dma-pio", "write-dma-pio", "read-port", "write-port",
+++    "inquiry", "report-luns", "mode-select", "select-stop", "bus-reset",
+++};
+++
+++typedef struct Case {
+++    const Board *b;
+++    Op op;
+++    How how;
+++    const char *mark;
+++    int at;
+++    bool enable_first;
+++} Case;
+++
+++static void run_op(Hba *h, Op op)
+++{
+++    switch (op) {
+++    case READ:
+++    case WRITE:
+++        rw(h, DMA_PARTS, op == READ);
+++        break;
+++    case READ_WHOLE:
+++    case WRITE_WHOLE:
+++        rw(h, DMA_WHOLE, op == READ_WHOLE);
+++        break;
+++    case READ_DMA_PIO:
+++    case WRITE_DMA_PIO:
+++        rw(h, DMA_PIO, op == READ_DMA_PIO);
+++        break;
+++    case READ_PORT:
+++    case WRITE_PORT:
+++        rw(h, PDMA, op == READ_PORT);
+++        break;
+++    case READ_PIO:
+++    case WRITE_PIO:
+++        rw(h, PIO, op == READ_PIO);
+++        break;
+++    case INQUIRY:
+++        inquiry(h);
+++        break;
+++    case REPORT_LUNS:
+++        report_luns(h);
+++        break;
+++    case MODE_SELECT:
+++        mode_select(h);
+++        break;
+++    case SELECT_STOP:
+++        select_stop(h);
+++        break;
+++    case BUS_RESET:
+++        bus_reset(h);
+++        break;
+++    }
+++}
+++
+++static void make_image(Hba *h)
+++{
+++    g_autofree char *cmd = NULL, *raw = NULL;
+++    int fd = g_file_open_tmp("esp-migrate-XXXXXX.img", &raw, NULL);
+++
+++    h->disk = g_malloc(IMAGE_SIZE);
+++    for (int i = 0; i < IMAGE_SIZE; i++) {
+++        h->disk[i] = (i >> 9) * 5 + i;
+++    }
+++    g_assert_cmpint(write(fd, h->disk, IMAGE_SIZE), ==, IMAGE_SIZE);
+++    close(fd);
+++    if (h->how != SAVEVM) {
+++        h->image = g_steal_pointer(&raw);
+++        return;
+++    }
+++    h->image = g_strdup_printf("%s.qcow2", raw);
+++    cmd = g_strdup_printf("%s convert -q -f raw -O qcow2 %s %s",
+++                          getenv("QTEST_QEMU_IMG"), raw, h->image);
+++    g_assert_cmpint(system(cmd), ==, 0);
+++    unlink(raw);
+++}
+++
+++static void check_image(Hba *h)
+++{
+++    g_autofree char *got = NULL;
+++    gsize len;
+++
+++    if (h->how != SAVEVM) {
+++        g_assert_true(g_file_get_contents(h->image, &got, &len, NULL));
+++        g_assert_cmpmem(got, len, h->disk, IMAGE_SIZE);
+++    }
+++    unlink(h->image);
+++    g_free(h->image);
+++    g_free(h->disk);
+++}
+++
+++static void test_case(const void *data)
+++{
+++    const Case *c = data;
+++    Hba h = { .b = c->b, .how = c->how, .enable_first = c->enable_first };
+++
+++    if (c->how == SAVEVM && !getenv("QTEST_QEMU_IMG")) {
+++        g_test_skip("no qemu-img");
+++        return;
+++    }
+++    make_image(&h);
+++    start(&h, NULL, true, "");
+++    if (h.b->init) {
+++        h.b->init(&h);
+++    }
+++    test_unit_ready(&h);
+++    g_assert_cmphex(test_unit_ready(&h), ==, 0);
+++    if (c->op <= WRITE_PORT) {
+++        /* The disk's rate allows this now, and the next has to wait */
+++        rw(&h, PIO, true);
+++        qtest_memset(h.qts, DATABUF, 0, 512);
+++    }
+++
+++    h.mark = c->mark;
+++    h.at = c->at;
+++    h.accesses = 0;
+++    run_op(&h, c->op);
+++    if (!h.moved && c->how != STAY) {
+++        g_assert_null(c->mark);
+++        g_test_skip("the command ends before");
+++    }
+++    h.mark = NULL;
+++    h.at = 0;
+++
+++    /* The controller and the disk are fine afterwards */
+++    g_assert_cmphex(test_unit_ready(&h), ==, 0);
+++    rw(&h, h.b->dma ? DMA_PARTS : PIO, true);
+++    qtest_quit(h.qts);
+++    check_image(&h);
+++}
+++
+++static void add(const Board *b, Op op, How how, const char *mark,
+++                bool enable_first)
+++{
+++    static const char *const hows[] = {
+++        "", "twice/", "state/", "savevm/", "stop/", "stay/",
+++    };
+++    Case *c = g_new0(Case, 1);
+++    g_autofree char *name = g_strdup_printf("/esp-migrate/%s/%s%s/%s", b->name,
+++                                            hows[how], op_names[op], mark);
+++
+++    c->b = b;
+++    c->op = op;
+++    c->how = how;
+++    c->mark = mark;
+++    c->enable_first = enable_first;
+++    qtest_add_data_func_full(name, c, test_case, g_free);
+++}
+++
+++/* Move the VM at every register access of a command */
+++static void add_every(const Board *b, Op op, int n)
+++{
+++    for (int at = 1; at <= n; at++) {
+++        Case *c = g_new0(Case, 1);
+++        g_autofree char *name = g_strdup_printf("/esp-migrate/%s/%s/at-%d",
+++                                                b->name, op_names[op], at);
+++
+++        c->b = b;
+++        c->op = op;
+++        c->at = at;
+++        qtest_add_data_func_full(name, c, test_case, g_free);
+++    }
+++}
+++
+++static void add_board(const Board *b)
+++{
+++    static const char *const marks[] = {
+++        "command-busy", "ready", "part-1", "part-2", "chunk-end-busy",
+++        "part-3", "last-busy", "status",
+++    };
+++
+++    for (int op = READ; op <= BUS_RESET; op++) {
+++        if ((b->dma || op > WRITE_DMA_PIO || op == READ_PIO ||
+++             op == WRITE_PIO) &&
+++            (op < READ_PORT || op > WRITE_PORT || b->pdma)) {
+++            add(b, op, STAY, "none", false);
+++        }
+++    }
+++    if (b->dma) {
+++        for (int op = READ; op <= WRITE; op++) {
+++            for (int i = 0; i < ARRAY_SIZE(marks); i++) {
+++                add(b, op, MIGRATE, marks[i], false);
+++            }
+++            add(b, op, MIGRATE, "select-waits-for-dma", false);
+++            add(b, op, MIGRATE, "waits-for-dma", false);
+++            add(b, op, MIGRATE, "disabled", false);
+++            add(b, op, MIGRATE, "enabled", true);
+++            add(b, op, TWICE, "ready", false);
+++            add(b, op, TWICE, "waits-for-dma", false);
+++            add(b, op, TWICE, "chunk-end-busy", false);
+++            add(b, op, STATE, "ready", false);
+++            add(b, op, STATE, "chunk-end-busy", false);
+++            add(b, op, SAVEVM, "ready", false);
+++            add(b, op, SAVEVM, "part-2", false);
+++            add(b, op, STOP, "ready", false);
+++            add(b, op, STOP, "chunk-end-busy", false);
+++        }
+++        for (int op = READ_WHOLE; op <= WRITE_WHOLE; op++) {
+++            add(b, op, MIGRATE, "command-busy", false);
+++            add(b, op, MIGRATE, "chunk-busy", false);
+++            add(b, op, STATE, "chunk-busy", false);
+++            add(b, op, SAVEVM, "chunk-busy", false);
+++            add(b, op, STOP, "chunk-busy", false);
+++        }
+++        for (int op = READ_DMA_PIO; op <= WRITE_DMA_PIO; op++) {
+++            add(b, op, MIGRATE, "part-1", false);
+++            add(b, op, MIGRATE, "fifo", false);
+++        }
+++    }
+++    for (int op = READ_PIO; op <= WRITE_PIO; op++) {
+++        add(b, op, MIGRATE, "command-busy", false);
+++        add(b, op, MIGRATE, "ready", false);
+++        add(b, op, MIGRATE, "fifo", false);
+++        add(b, op, MIGRATE, "part-1", false);
+++        add(b, op, MIGRATE, "status", false);
+++    }
+++    if (b->pdma) {
+++        for (int op = READ_PORT; op <= WRITE_PORT; op++) {
+++            add(b, op, MIGRATE, "ready", false);
+++            add(b, op, MIGRATE, "port", false);
+++            add(b, op, MIGRATE, "part-1", false);
+++        }
+++    }
+++    for (int op = INQUIRY; op <= MODE_SELECT; op++) {
+++        add(b, op, MIGRATE, "ready", false);
+++        add(b, op, MIGRATE, "part-1", false);
+++        add(b, op, TWICE, "part-1", false);
+++    }
+++    add(b, SELECT_STOP, MIGRATE, "message", false);
+++    add(b, SELECT_STOP, MIGRATE, "cdb", false);
+++    add(b, BUS_RESET, MIGRATE, "ready", false);
+++    add(b, READ_PIO, MIGRATE, "idle", false);
+++
+++    if (g_test_slow()) {
+++        if (b->dma) {
+++            for (int op = READ; op <= WRITE_WHOLE; op++) {
+++                add_every(b, op, op <= WRITE ? 90 : 45);
+++            }
+++        }
+++        add_every(b, SELECT_STOP, 40);
+++        add_every(b, INQUIRY, 50);
+++    }
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    int fd, ret;
+++
+++    g_test_init(&argc, &argv, NULL);
+++
+++    for (int i = 0; i < ARRAY_SIZE(boards); i++) {
+++        const Board *b = &boards[i];
+++
+++        if (g_str_equal(qtest_get_arch(), b->arch) &&
+++            qtest_has_machine(b->machine) &&
+++            (!g_str_equal(b->arch, "x86_64") || qtest_has_device(b->name))) {
+++            add_board(b);
+++        }
+++    }
+++
+++    /* The Ultra 2 wants a boot PROM with this at its start */
+++    fd = g_file_open_tmp("esp-migrate-XXXXXX.prom", &prom, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, "OBMD", 4), ==, 4);
+++    g_assert_cmpint(ftruncate(fd, 1 * MiB), ==, 0);
+++    close(fd);
+++
+++    ret = g_test_run();
+++    unlink(prom);
+++    g_free(prom);
+++    return ret;
+++}
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 7b12344..92d4b42 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -111,7 +111,7 @@ qtests_i386 = \
++   (config_all_devices.has_key('CONFIG_Q35') ? ['q35-test'] : []) +                          \
++   (config_all_devices.has_key('CONFIG_SB16') ? ['fuzz-sb16-test'] : []) +                   \
++   (config_all_devices.has_key('CONFIG_SDHCI_PCI') ? ['fuzz-sdcard-test'] : []) +            \
++-  (config_all_devices.has_key('CONFIG_ESP_PCI') ? ['am53c974-test'] : []) +                 \
+++  (config_all_devices.has_key('CONFIG_ESP_PCI') ? ['am53c974-test', 'esp-migrate-test'] : []) + \
++   (config_all_devices.has_key('CONFIG_AMD_IOMMU') ? ['amd-iommu-test'] : []) +             \
++   (config_all_devices.has_key('CONFIG_VTD') ? ['intel-iommu-test'] : []) +                 \
++   (config_all_devices.has_key('CONFIG_VTD') and
++@@ -176,6 +176,7 @@ qtests_loongarch64 = qtests_filter + \
++    'migration-test']
++ 
++ qtests_m68k = ['boot-serial-test'] + \
+++  (config_all_devices.has_key('CONFIG_ESP') ? ['esp-migrate-test'] : []) +                 \
++   qtests_filter
++ 
++ qtests_microblaze = ['boot-serial-test'] + \
++@@ -183,6 +184,7 @@ qtests_microblaze = ['boot-serial-test'] + \
++ 
++ qtests_mips = \
++   qtests_filter + \
+++  (config_all_devices.has_key('CONFIG_JAZZ') ? ['esp-migrate-test'] : []) +                \
++   (config_all_devices.has_key('CONFIG_ISA_TESTDEV') ? ['endianness-test'] : []) +            \
++   (config_all_devices.has_key('CONFIG_VGA') ? ['display-vga-test'] : [])
++ 
++@@ -224,6 +226,7 @@ qtests_sparc = ['prom-env-test', 'm48t59-test', 'boot-serial-test',
++                 'sun4m-fsr-rd-test', 'sun4m-fpop-rs1-test',
++                 'sun4m-cs4231-test',
++                 'sun4m-esp-test',
+++                'esp-migrate-test',
++                 'sun4m-mmu-ctx-ifetch-test',
++                 'sun4m-boot-mode-ifetch-test',
++                 'sun4m-viking-diag-test',
++@@ -264,7 +267,7 @@ qtests_sparc64 = \
++    'sun4u-sunhme-mac-test',
++    'sun4u-powerdown-test', 'sun4u-sunmouse-test', 'sun4u-ivec-inr-test',
++    'sun4u-pil-test', 'sun4u-irq-level-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
++-  (config_all_devices.has_key('CONFIG_ULTRA2') ? ['ultra2-test', 'ultra2-ivec-test'] : []) + \
+++  (config_all_devices.has_key('CONFIG_ULTRA2') ? ['ultra2-test', 'ultra2-ivec-test', 'esp-migrate-test'] : []) + \
++   (config_all_devices.has_key('CONFIG_SUN4V_LDOM') and host_os != 'windows' ? ['sun4v-ldom-test'] : [])
++ 
++ qtests_npcm7xx = \
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
