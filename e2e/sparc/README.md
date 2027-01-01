@@ -251,7 +251,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `lemu-linux-cd` | A LEMU branch's build: Debian 3.1's and 4.0's install CDs on `sun4u` (Linux 2.4.27 and 2.6.18) idle at the first question with the halt on and off, and 3.1's installer finding its CD on `ide.1`; see "LEMU branches" | ~6 min |
 | `lemu-sun4u-sound`, `lemu-sun4u-simba-sab`, `lemu-sun4v-vds` | A LEMU branch's build: NetBSD 11.1, Solaris 10 and Debian 7 play and record on the Ultra 5/10's CS4231 under OpenBoot; NetBSD 11.1 on `sun4u` saved and loaded, and lines pasted into its ddb; Solaris 10 on `sun4v-ldom` reading its disk's label under load; see "LEMU branches" | ~23 min, ~5 min, ~12 min |
 | `lemu-sun4m-smp` | A LEMU branch's build: Solaris 2.6 with 1, 2 and 4 CPUs under Sun's SS-20 PROM and with 2 under the SS-10's (`smp-soak.py`), and the SS-20 PROM started 6 times with 4 CPUs on a busy host (`sun-prom-cpus.py`); see "LEMU branches" | ~21 min (estimated), ~5 min on LEMU master |
-| `lemu-ultra2-smp` | A LEMU branch's build: Solaris 9 on the Ultra 2 with one and two CPUs (`sparc64-smp.py`): idle host CPU below 20% and 30% of a core, two jobs at once and, with two CPUs, 3 minutes of load; see "LEMU branches" | ~14 min |
+| `lemu-ultra2-smp` | A LEMU branch's build: Solaris 9 on the Ultra 2 with one and two CPUs (`sparc64-smp.py`): idle host CPU below 20% and 30% of a core, two jobs at once and, with two CPUs, 3 minutes of load; NetBSD 11.1 with two CPUs, the same load; see "LEMU branches" | ~23 min |
 | `lemu-sun4u-ffb` | A LEMU branch's build: the Creator3D on `sun4u` under OpenBoot with Sun's own drivers: X, polygons, CDE and a moved window on Solaris 10, Sun OpenGL and CDE on Solaris 9, X on Solaris 7; see "LEMU branches" | ~30 min, under 1 min on LEMU master |
 | `openboot` (= `openboot-disks` + `openboot-features`, which can run side by side), `openboot-known` | Sun's OpenBoot 3.31 on `sun4u` (`BIOS=ultra5-obp-3.31.bin`, needs a package with the image and pve-qemu `wsh/0254`): the install targets' stored disks (Solaris 7-10, Debian 7, FreeBSD 12.4) to login under OpenBoot and, for the times, under OpenBIOS with the same 1024 MB; Solaris 9 with 256, 512 and 768 MB (`Memory size`) and its network over the board's sunhme (`hme1`, a ping) and over a second one on `pciB` (`hme2`, its own MAC address, a ping; pve-qemu `wsh/0470`-`0471`; under OpenBIOS too, `hme1`, patch 0057 and `wsh/0522`); the Solaris 7 and Debian 12 CDs with `-boot d` on ttya and NetBSD 11.1's on the Rage Pro and the Creator3D (also at its largest mode, 1920x1200); Solaris 9's `ffb` driver and X (Xsun, CDE) on the Creator3D, its packages from the Solaris 9 DVD (`sol9-obp-ffb-x`, and at 1920x1200 `sol9-obp-ffb-x-max`); FreeBSD 12.4 with no NIC (the board's hme, pve-qemu `wsh/0267`); NetBSD 11.1 and OpenBSD 8.0 on ttya from their disks and CDs, lines pasted into NetBSD's ddb (`wsh/0468`), and OpenBSD with a ping over the board's hme (`wsh/0264`-`wsh/0267`); and `openboot-prompt.py` on ttya and on the Rage Pro with Stop-A, and a BREAK on ttya. `openboot-known` holds what fails under OpenBoot today, each until its cause is fixed (empty since the BSD fixes). Needs `--disks /mnt/os/disks` | ~25 min side by side |
 
@@ -556,6 +556,14 @@ The jobs:
    - The limit is checked at the end, so a ref that fails it still shows whether the load passes.
    - `NIC=hme`: LEMU's name for the board's NIC, `sunhme` in pve-qemu.
 
+   `smp-netbsd111-ultra2-2cpu` (`install-netbsd111-ultra2.raw`) shows that a halt for Solaris leaves another system
+   alone. It has to have both CPUs (`hw.ncpuonline`), pass the same load and power off:
+   - NetBSD isn't halted with two CPUs: #176 only knows Solaris's loop, and its description says that other guests
+     still spin. So it keeps both host cores busy with #176 as on master (201% on pve-qemu).
+   - The idle use is shown in the notes, with no limit: a ref that idles NetBSD cheaply and still does the work right
+     is no worse. A halt that caught NetBSD's loop by mistake would show in the CPU count, the two jobs at once, the
+     load or the power-off.
+
    On LEMU master `db6a046669` (lab, 2027-01-01, each case once):
 
    | Case | Result | Idle host CPU | Load |
@@ -563,7 +571,24 @@ The jobs:
    | `-1cpu` | pass | 3.3% of a core | 10 rounds, no wrong result (a minute, since taken out: ~5 min without it) |
    | `-2cpu` | fail, only on the idle limit (554 s) | 199.1% | 62 rounds, no wrong result |
 
-   No ref that halts both CPUs has run yet.
+   With #176 (`bb97bd8a0e`, the workflow's run of 2027-01-01) both Solaris cases pass: 2.6% idle with one CPU, 4.3% with two, and 56
+   rounds without a wrong result. Master did 34 rounds in that run, at 198.7% idle.
+
+   The NetBSD case on the same builds (lab, by hand, 2027-01-01):
+
+   | | LEMU master | With #176 |
+   | --- | --- | --- |
+   | Idle host CPU | 200.4% of a core | 200.4% |
+   | Two jobs at once, against one after the other | 1.91x | 1.94x |
+   | Load | 65 rounds, no wrong result | 65 rounds, no wrong result |
+   | Power-off | 8.3 s | 8.3 s |
+   | The whole case | 513 s | 517 s, the second run; the first had no login prompt after 900 s |
+
+   **NetBSD's boot can stall with two CPUs.** The first run with #176 stood still after `Starting local daemons` and
+   `Updating motd`, where postfix starts, and had no login prompt after 900 s. Both CPUs were in NetBSD's idle loop with
+   no interrupt pending, so something it waited for never came. Counting 6 more short boots of each ref, that is 1
+   of 8 with #176 and none of 7 on master, but 2 of the 7 on master stood still for 50 s at `Mounting all file systems`.
+   That is too few to say whether #176 has a part in it. The cause is not known. `TIMEOUT=300` ends such a case early.
 
    **sun4u-ffb** (`matrix.py lemu-sun4u-ffb`, chosen by hand) is for branches that change `hw/display/sun_ffb.c` or
    bring the Creator3D to sun4u (`-M sun4u -vga ffb`); the first is tenox7/lemu#185. Each guest boots once, at the

@@ -17,7 +17,7 @@ the notes. The suites in matrix.LEMU_PER_CASE (sun4m-sound, sun4m-stopa, openboo
 openboot-features, sun4m-escc-pace, sun4u-linktoggle, sun4m-record, sun4m-dbri, ss10-bpp, plan9, sun-mouse,
 linux-cd, sun4u-sound, sun4u-simba-sab, sun4v-vds, sun4m-smp, ultra2-smp, sun4u-ffb: cases that aren't one guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
 for a passed play the seconds its command took (and the rate a longer one kept, `sound_rate_pct`); for
-a passed ultra2-smp case the idle host CPU use, for a sun4u-ffb case what it counted (ffb_note).
+a passed ultra2-smp case the idle host CPU use, and for a failed one too its CPUs, load and power-off (smp_note); for a sun4u-ffb case what it counted (ffb_note).
 
 `report`: the whole summary: a warning first when the fork's master isn't tenox7/lemu's (the
 versions.txt lines "fork master", "upstream master", "fork vs upstream"), the firmware caveat, the lab
@@ -174,6 +174,18 @@ def ffb_note(metrics):
     return "; ".join(note)
 
 
+def smp_note(metrics):
+    """The CPUs, the load and the power-off of an ultra2-smp case, passed or failed on the idle limit, as far as it got."""
+    note = ""
+    if "cpus" in metrics:
+        note += f"; CPUs: {metrics['cpus']}"
+    if "rounds" in metrics:
+        note += f"; load: {metrics['rounds']} rounds, {metrics.get('errors', '?')} wrong results"
+    if "poweroff_s" in metrics:
+        note += f"; off in {metrics['poweroff_s']} s"
+    return note
+
+
 def case_rows(suite, label, runs):
     """A row per case of a LEMU_PER_CASE suite: pass, FAIL (and the first status line) or - (didn't run)."""
     rows = []
@@ -194,6 +206,8 @@ def case_rows(suite, label, runs):
                 note = ffb_note(metrics)
         else:
             result, note = "**FAIL**", first_line(res.get("status"))
+        if suite == "ultra2-smp" and res is not None:
+            note += smp_note(res.get("metrics") or {})
         rows.append((name, f"| {name} | `{label}` | {result} | {note} |"))
     return rows
 

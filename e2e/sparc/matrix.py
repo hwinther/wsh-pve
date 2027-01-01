@@ -1324,11 +1324,19 @@ MATRICES["lemu-sun4m-smp"] = [
 # a core on the lab host (pve-qemu, the same halt; LEMU master 3.3%), and #176's author measured about 5% with two
 # against under 3% with one, so 20% at most is expected here with two. A CPU that spins costs 100%; on LEMU master
 # both do (199.1%). With one CPU only the timed jobs run.
+# NetBSD 11.1 with two CPUs is the system that #176 must leave alone: it halts only Solaris's loop, so NetBSD should
+# keep both host cores busy on every ref (200.4% on LEMU master and on #176, 201% on pve-qemu). That is measured, not
+# judged: a halt that caught NetBSD's loop by mistake would show in the CPUs, the two jobs, the load or the power-off.
+# TIMEOUT: the login prompt came after 58 to 110 s; one boot of #176 never got there (README, "ultra2-smp").
 LEMU_ULTRA2_SMP = {"GUEST": "solaris", **LEMU_PW, **LEMU_FAIL, "MEM": "1024", "NIC": "hme", "WORK": "1500000"}
 MATRICES["lemu-ultra2-smp"] = [
     (f"smp-sol9-ultra2-{n}cpu", "sparc64-smp.py", "install-sol9-ultra2.raw", None,
      {**LEMU_ULTRA2_SMP, "SMP": n, "CPU_BELOW": below, "SOAK": soak})
     for n, below, soak in (("1", "20", "0"), ("2", "30", "180"))
+] + [
+    ("smp-netbsd111-ultra2-2cpu", "sparc64-smp.py", "install-netbsd111-ultra2.raw", None,
+     {**LEMU_ULTRA2_SMP, "GUEST": "netbsd", "SMP": "2", "SETTLE": "10", "SECONDS": "30",
+      "WORK": "1000000", "SOAK": "180", "TIMEOUT": "300"}),
 ]
 # The Creator3D on sun4u on a LEMU branch (suite sun4u-ffb, for branches that change hw/display/sun_ffb.c or bring
 # `-M sun4u -vga ffb`, tenox7/lemu#185 first), under the ref's OpenBoot 3.31 and its own FCode (QEMU,ffb.bin): LEMU's
@@ -1377,7 +1385,12 @@ LEMU_PER_CASE = {
                    "3 minutes of load with every result compared; the power-off. The idle limit is checked last, so \"the rest "
                    "passed\" means all of that did. Expected on a ref that doesn't halt idle CPUs with `-smp 2` "
                    "(without tenox7/lemu#176), LEMU master among them: `smp-sol9-ultra2-2cpu` fails at about 200%. "
-                   "`smp-sol9-ultra2-1cpu` is a regression case and passes on every ref."),
+                   "`smp-sol9-ultra2-1cpu` is a regression case and passes on every ref. So is "
+                   "`smp-netbsd111-ultra2-2cpu`: NetBSD 11.1 (`hw.ncpuonline`, idle over 30 s, the same load and "
+                   "power-off). Its idle use is in the Notes but isn't judged: about 200% is expected with and "
+                   "without tenox7/lemu#176, which halts only Solaris's loop (200.4% on both on 2027-01-01). Its boot "
+                   "can stall, on LEMU master too: one of 8 boots with #176 never reached the login prompt, and 2 of 7 "
+                   "on master stood still for 50 s. So run the case again before blaming a branch for a missing prompt."),
     "sun4m-smp": ("Sun's SS-20 and SS-10 PROMs (from the lab image) with 1, 2 and 4 CPUs. `smp-sol26-*`: the PROM's "
                   "banner and then Solaris 2.6's `psrinfo` must list every CPU; one and N copies of two jobs are "
                   "timed; with more than one CPU, 2 minutes of load, in which every CPU must be busy and no checksum "

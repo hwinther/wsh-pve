@@ -362,6 +362,11 @@ class Matrices(unittest.TestCase):
     def test_ultra2_smp_suite(self):
         """One and two CPUs on the stored disk, the ref's own OpenBoot, LEMU's NIC name; the idle number in the row."""
         cases = {name: rest for name, *rest in matrix.MATRICES["lemu-ultra2-smp"]}
+        scenario, disk, iso, v = cases.pop("smp-netbsd111-ultra2-2cpu")
+        self.assertEqual((scenario, disk, iso), ("sparc64-smp.py", "install-netbsd111-ultra2.raw", None))
+        self.assertEqual((v["GUEST"], v["SMP"], v["NIC"], v["SOAK"]), ("netbsd", "2", "hme", "180"))
+        self.assertLessEqual(int(v["TIMEOUT"]), 300)  # a boot that stalls mustn't take the default 900 s
+        self.assertNotIn("CPU_BELOW", v)  # NetBSD spins with two CPUs: measured, not judged
         self.assertEqual(list(cases), ["smp-sol9-ultra2-1cpu", "smp-sol9-ultra2-2cpu"])
         for name, (scenario, disk, iso, v) in cases.items():
             self.assertEqual((scenario, disk, iso), ("sparc64-smp.py", "install-sol9-ultra2.raw", None))
@@ -373,13 +378,19 @@ class Matrices(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for name, res in (("smp-sol9-ultra2-1cpu", {"code": 0, "status": "passed", "metrics": {"cpu_pct": 4.4}}),
                               ("smp-sol9-ultra2-2cpu", {"code": 1, "status": "idle host CPU use 200.4% of a core",
-                                                        "metrics": {"cpu_pct": 200.4}})):
+                                                        "metrics": {"cpu_pct": 200.4, "rounds": 34, "errors": 0,
+                                                                    "poweroff_s": 31.0}}),
+                              ("smp-netbsd111-ultra2-2cpu", {"code": 0, "status": "passed", "metrics": {
+                                  "cpus": 2, "cpu_pct": 200.1, "rounds": 80, "errors": 0, "poweroff_s": 8.5}})):
                 os.makedirs(os.path.join(d, name))
                 with open(os.path.join(d, name, "result.json"), "w", encoding="utf-8") as f:
                     json.dump(res, f)
             table = lemu_summary.lab_table("ultra2-smp", [("master", d)])
         self.assertIn("| smp-sol9-ultra2-1cpu | `master` | pass | idle 4.4% of a core |", table)
-        self.assertIn("| smp-sol9-ultra2-2cpu | `master` | **FAIL** | idle host CPU use 200.4% of a core |", table)
+        self.assertIn("| smp-sol9-ultra2-2cpu | `master` | **FAIL** | idle host CPU use 200.4% of a core; load: 34 rounds, "
+                      "0 wrong results; off in 31.0 s |", table)
+        self.assertIn("| smp-netbsd111-ultra2-2cpu | `master` | pass | idle 200.1% of a core; CPUs: 2; load: 80 rounds, "
+                      "0 wrong results; off in 8.5 s |", table)
 
     def test_sun4u_ffb_suite(self):
         """Three guests on the Creator3D with Sun's driver, each from its own CD, the ref's OpenBoot and FCode."""
