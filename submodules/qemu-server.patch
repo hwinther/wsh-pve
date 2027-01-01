@@ -301,10 +301,18 @@ index 0b109fc5..557f9aa3 100755
                      last;
                  }
 diff --git a/src/PVE/QemuConfig.pm b/src/PVE/QemuConfig.pm
-index 29a4b8b3..4a63a963 100644
+index 29a4b8b3..8568d971 100644
 --- a/src/PVE/QemuConfig.pm
 +++ b/src/PVE/QemuConfig.pm
-@@ -258,7 +258,11 @@ sub __snapshot_save_vmstate {
+@@ -4,6 +4,7 @@ use strict;
+ use warnings;
+ 
+ use Scalar::Util qw(blessed);
++use Time::HiRes qw(usleep);
+ 
+ use PVE::AbstractConfig;
+ use PVE::INotify;
+@@ -258,7 +259,11 @@ sub __snapshot_save_vmstate {
      # get current QEMU -cpu argument to ensure consistency of custom CPU models
      my $pid = PVE::QemuServer::Helpers::vm_running_locally($vmid)
          or die "cannot obtain PID for VM $vmid!\n";
@@ -317,7 +325,7 @@ index 29a4b8b3..4a63a963 100644
  
      my $nets_host_mtu = PVE::QemuServer::Network::get_nets_host_mtu($vmid, $conf);
  
-@@ -273,7 +277,7 @@ sub __snapshot_save_vmstate {
+@@ -273,7 +278,7 @@ sub __snapshot_save_vmstate {
  
      $conf->{vmstate} = $statefile;
      $conf->{runningmachine} = $runningmachine;
@@ -326,6 +334,36 @@ index 29a4b8b3..4a63a963 100644
      $conf->{'running-nets-host-mtu'} = $nets_host_mtu if $nets_host_mtu;
  
      return $statefile;
+@@ -355,18 +360,23 @@ sub __snapshot_create_vol_snapshots_hook {
+                     return ($b, $t);
+                 };
+                 my $round = 0;
++                my $polls = 0;
+                 for (;;) {
+-                    $round++;
+                     my $stat = mon_cmd($vmid, "query-savevm");
+                     if (!$stat->{status}) {
+                         die "savevm not active\n";
+                     } elsif ($stat->{status} eq 'active') {
+-                        if ($round < 60 || $round % 10 == 0) {
+-                            my ($b, $t) = $render_state->($stat);
+-                            print "$b in $t\n";
++                        # Report once a second, but ask more often: when the state is complete, the
++                        # guest stays stopped until the disk snapshots are taken.
++                        if ($polls++ % 10 == 0) {
++                            $round++;
++                            if ($round < 60 || $round % 10 == 0) {
++                                my ($b, $t) = $render_state->($stat);
++                                print "$b in $t\n";
++                            }
++                            print "reducing reporting rate to every 10s\n" if $round == 60;
+                         }
+-                        print "reducing reporting rate to every 10s\n" if $round == 60;
+-                        sleep(1);
++                        usleep(100_000);
+                         next;
+                     } elsif ($stat->{status} eq 'completed') {
+                         my ($b, $t) = $render_state->($stat);
 diff --git a/src/PVE/QemuMigrate/Helpers.pm b/src/PVE/QemuMigrate/Helpers.pm
 index 466517da..c5fd0cb8 100644
 --- a/src/PVE/QemuMigrate/Helpers.pm
@@ -4401,18 +4439,18 @@ index 0ab43614..ede73231 100644
          push @$devices, '-readconfig', '/usr/share/qemu-server/pve-usb.cfg';
      }
 diff --git a/src/test/Makefile b/src/test/Makefile
-index 81ce0bcc..f3058b24 100644
+index 81ce0bcc..3ca1d572 100644
 --- a/src/test/Makefile
 +++ b/src/test/Makefile
 @@ -1,6 +1,6 @@
  all: test
  
 -test: test_snapshot test_cfg_to_cmd test_cfg_to_cmd_aarch64 test_hotplug test_hotplug_aarch64 test_pci_addr_conflicts test_pci_reservation test_qemu_img_convert test_migration test_restore_config test_parse_config test_memory test_agent test_raw_config_write test_api test_api_cloudinit_dump test_mtunnel test_guest_identity test_network
-+test: test_snapshot test_cfg_to_cmd test_cfg_to_cmd_aarch64 test_hotplug test_hotplug_aarch64 test_pci_addr_conflicts test_pci_reservation test_qemu_img_convert test_migration test_restore_config test_parse_config test_memory test_agent test_raw_config_write test_api test_api_cloudinit_dump test_mtunnel test_guest_identity test_network test_machine_version test_qemu_3dfx_env test_dbus_display test_serial
++test: test_snapshot test_cfg_to_cmd test_cfg_to_cmd_aarch64 test_hotplug test_hotplug_aarch64 test_pci_addr_conflicts test_pci_reservation test_qemu_img_convert test_migration test_restore_config test_parse_config test_memory test_agent test_raw_config_write test_api test_api_cloudinit_dump test_mtunnel test_guest_identity test_network test_machine_version test_qemu_3dfx_env test_dbus_display test_serial test_snapshot_order
  
  test_snapshot: run_snapshot_tests.pl
  	./run_snapshot_tests.pl
-@@ -65,6 +65,18 @@ test_mtunnel: run_mtunnel_tests.pl QemuServerTest/FakeCFS.pm QemuServerTest/MTun
+@@ -65,6 +65,21 @@ test_mtunnel: run_mtunnel_tests.pl QemuServerTest/FakeCFS.pm QemuServerTest/MTun
  test_guest_identity: run_guest_identity_tests.pl QemuServerTest/FakeCFS.pm
  	./run_guest_identity_tests.pl
  
@@ -4431,6 +4469,9 @@ index 81ce0bcc..f3058b24 100644
 +
 +test_serial: run_serial_tests.pl
 +	./run_serial_tests.pl
++
++test_snapshot_order: run_snapshot_order_tests.pl
++	./run_snapshot_order_tests.pl
 diff --git a/src/test/QemuServerTest/CommandLineMocks.pm b/src/test/QemuServerTest/CommandLineMocks.pm
 index 7fd4cc23..25a14f4b 100644
 --- a/src/test/QemuServerTest/CommandLineMocks.pm
@@ -12041,6 +12082,127 @@ index 00000000..2b65a6a0
 +like($err, qr/only root can set 'serial0' config for real devices/, 'a host device is root only');
 +($err) = perm('user@pve', '/dev/ttyS0', 'delete');
 +like($err, qr/only root can delete/, '... also to delete');
++
++done_testing();
+diff --git a/src/test/run_snapshot_order_tests.pl b/src/test/run_snapshot_order_tests.pl
+new file mode 100755
+index 00000000..61d4eae5
+--- /dev/null
++++ b/src/test/run_snapshot_order_tests.pl
+@@ -0,0 +1,115 @@
++#!/usr/bin/perl
++
++# The order of the QMP commands and the disk snapshots in 'qm snapshot --vmstate 1'. QEMU keeps the
++# guest stopped from the end of the state save until 'savevm-end', so that the disks match the RAM:
++# the disks come between the two, and 'savevm-end' comes in every case, also after an error.
++
++use strict;
++use warnings;
++
++use lib qw(..);
++
++use Test::More;
++use Test::MockModule;
++
++use PVE::QemuConfig;
++
++my ($conf, @calls, @states, %fail, $running);
++
++my $config = Test::MockModule->new('PVE::QemuConfig');
++$config->redefine(
++    load_config => sub { return $conf },
++    write_config => sub { $conf = $_[2] },
++    lock_config => sub { return $_[2]->() },
++    has_feature => sub { return 1 },
++    __snapshot_assert_no_blockers => sub { return },
++    __snapshot_activate_storages => sub { return },
++    __snapshot_check_running => sub { return $running },
++    __snapshot_save_vmstate => sub {
++        my ($class, $vmid, $conf, $snapname) = @_;
++        $conf->{snapshots}->{$snapname}->{vmstate} = 'local:100/vm-100-state-snap.raw';
++    },
++    __snapshot_create_vol_snapshot => sub {
++        my ($class, $vmid, $ds) = @_;
++        push @calls, "disk $ds";
++        die "no snapshot of $ds\n" if $fail{$ds};
++    },
++    __snapshot_delete_vol_snapshot => sub { push @calls, "delete $_[2]" },
++    usleep => sub { push @calls, 'wait' },
++    mon_cmd => sub {
++        my ($vmid, $cmd, %params) = @_;
++        # a loop of its own after the disks, until QEMU has closed the state file
++        return { 'savevm-end-active' => JSON::false }
++            if $cmd eq 'query-savevm' && grep { $_ eq 'savevm-end' } @calls;
++        push @calls, join(' ', $cmd, sort keys %params);
++        die "no $cmd\n" if $fail{$cmd};
++        return { bytes => 1, 'total-time' => 1, (shift(@states) // die "asked too often\n")->%* }
++            if $cmd eq 'query-savevm';
++        return;
++    },
++);
++my $storage = Test::MockModule->new('PVE::Storage');
++$storage->redefine(
++    config => sub { return {} },
++    path => sub { return '/state' },
++    activate_volumes => sub { return },
++    deactivate_volumes => sub { return },
++    vdisk_free => sub { return },
++);
++my $helpers = Test::MockModule->new('PVE::QemuMigrate::Helpers');
++$helpers->redefine(set_migration_caps => sub { return });
++
++sub check {
++    my ($name, $param, $expected, $expected_err) = @_;
++
++    $conf = {
++        scsi0 => 'local:100/a.qcow2',
++        scsi1 => 'local:100/b.qcow2',
++        snapshots => {},
++    };
++    @calls = ();
++    @states = map { { status => $_ } } ($param->{states} // ['active', 'completed'])->@*;
++    %fail = map { $_ => 1 } ($param->{fail} // [])->@*;
++    $running = $param->{running} // 1;
++
++    {
++        open(my $null, '>', '/dev/null') or die "open - $!\n";
++        my $old = select($null); # the progress
++        local $SIG{__WARN__} = sub { }; # of the cleanup
++        eval { PVE::QemuConfig->snapshot_create(100, 'snap', $param->{vmstate} // 1, '') };
++        select($old);
++    }
++    like($@, $expected_err // qr/^$/, "$name: error");
++    is_deeply(\@calls, $expected, "$name: order") or diag(explain(\@calls));
++}
++
++my @save = ('savevm-start statefile', 'query-savevm', 'wait', 'query-savevm');
++
++check('with RAM', {}, [@save, 'disk scsi0', 'disk scsi1', 'savevm-end']);
++check('without RAM', { vmstate => 0 }, ['savevm-start', 'disk scsi0', 'disk scsi1', 'savevm-end']);
++check('not running', { running => 0 }, ['disk scsi0', 'disk scsi1']);
++check(
++    'a disk snapshot fails',
++    { fail => ['scsi1'] },
++    [@save, 'disk scsi0', 'disk scsi1', 'savevm-end', 'delete scsi0'],
++    qr/^no snapshot of scsi1$/m,
++);
++check(
++    'the state save fails',
++    { states => ['active', 'failed'] },
++    [@save, 'savevm-end'],
++    qr/^unable to save VM state and RAM/,
++);
++check(
++    'savevm-start fails',
++    { fail => ['savevm-start'] },
++    ['savevm-start statefile', 'savevm-end'],
++    qr/^no savevm-start$/m,
++);
++check(
++    'savevm-end fails',
++    { fail => ['savevm-end'] },
++    [@save, 'disk scsi0', 'disk scsi1', 'savevm-end'],
++);
 +
 +done_testing();
 diff --git a/src/usr/Makefile b/src/usr/Makefile
