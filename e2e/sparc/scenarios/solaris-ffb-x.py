@@ -209,7 +209,8 @@ def cde(m, v):
     check(m, "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do pkill dtobsolete; "
              "pgrep -x dtwm >/dev/null && break; sleep 10; done; pgrep -x dtwm >/dev/null && echo dtwm-up", r"dtwm-up", "CDE's dtwm", 600)
     time.sleep(int(v["X_WAIT"]) * 2)
-    m.fb_stable(15, 600)
+    # without the front panel: its CPU meter moves for minutes on a busy host
+    m.fb_stable(15, 600, skip_bottom=90)
     m.metrics["cde_s"] = round(time.time() - t0, 1)
     png = m.snap("CDE desktop")["fb_png"]
     w, h = x_size(v)

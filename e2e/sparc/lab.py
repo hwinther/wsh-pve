@@ -473,8 +473,8 @@ class Machine:
             raise AssertionError(f"{os.path.basename(png)} is blank (every pixel {lo})")
         self.log(f"{os.path.basename(png)}: {img.size[0]}x{img.size[1]}, not blank")
 
-    def fb_stable(self, seconds=10, timeout=600, interval=2):
-        """Wait until the framebuffer hasn't changed for `seconds`."""
+    def fb_stable(self, seconds=10, timeout=600, interval=2, skip_bottom=0):
+        """Wait until the framebuffer hasn't changed for `seconds`, its lowest `skip_bottom` lines left out."""
         from PIL import Image, ImageChops
 
         end = time.time() + timeout
@@ -482,6 +482,8 @@ class Machine:
         while time.time() < end:
             self._check_alive()
             img = Image.open(self.screendump("_fb_poll")).convert("RGB")
+            if skip_bottom:
+                img = img.crop((0, 0, img.width, img.height - skip_bottom))
             if last is None or ImageChops.difference(img, last).getbbox():
                 last, since = img, time.time()
             elif time.time() - since >= seconds:

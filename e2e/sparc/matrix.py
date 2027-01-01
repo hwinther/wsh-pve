@@ -1345,7 +1345,8 @@ MATRICES["lemu-sun4u-ffb"] = [
     ("sol9-ffb-opengl", "solaris-ffb-gl.py", "install-sol9-sun4u.raw", SOL9_DVD,
      {**LEMU_FFB, "X": "cde", "OIC_SECONDS": "40", "OIC_FPS_ABOVE": "5", "OIC_BUFFERS": "hardware"}),
     ("sol7-ffb-x", "solaris-ffb-x.py", "install-sol7-sun4u.raw", SOL7_CD,
-     {**LEMU_FFB, "PRODUCT": "Solaris_2.7/Product", "PKGS": "SUNWffb.u SUNWffbx.u SUNWffbcf SUNWffbw"}),
+     # the 64-bit driver (SUNWffbx) first: SUNWffb's postinstall attaches the driver and fails without it
+     {**LEMU_FFB, "PRODUCT": "Solaris_2.7/Product", "PKGS": "SUNWffbx.u SUNWffb.u SUNWffbcf SUNWffbw"}),
 ]
 # What a suite shown per guest expects of LEMU master, added to the text above its table
 LEMU_EXPECT = {

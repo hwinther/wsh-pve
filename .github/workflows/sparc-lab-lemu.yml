@@ -113,8 +113,8 @@ name: sparc lab LEMU
 # ~14 min a ref.
 # sun4u-ffb: the Creator3D on sun4u (`-vga ffb`, tenox7/lemu#185) under OpenBoot 3.31 with Sun's own drivers:
 # Solaris 10's X, polygons against X's software drawing, CDE and a moved 24-bit window; Solaris 9's OpenGL and
-# CDE; Solaris 7's X. LEMU master has no such card on sun4u: QEMU doesn't start there. ~25 min a ref (estimated),
-# ~1 on master.
+# CDE; Solaris 7's X. LEMU master has no such card on sun4u: QEMU doesn't start there. ~30 min a ref, <1 on
+# master.
 # A deliberate exception to "the sparc-lab runner
 # never runs pull request code" (sparc-lab.yml): the code is the owner's own fork, the run is started
 # by hand, and the job runs only when the owner started it (github.actor and github.triggering_actor).
@@ -495,7 +495,7 @@ jobs:
     # matrix runs); idle-old ~25, sun-mouse ~14-20 and linux-cd ~6 (the cases timed one by one on 2026-12-30);
     # sun4u-sound ~23, sun4u-simba-sab ~5 and sun4v-vds ~12 (the cases timed one by one on 2026-12-31);
     # sun4m-smp ~21 (estimated; ~5 on master, timed on 2026-12-31); ultra2-smp ~14
-    # (master, timed on 2027-01-01); sun4u-ffb ~25 (estimated; ~1 on master)
+    # (master, timed on 2027-01-01); sun4u-ffb ~30 (<1 on master)
     timeout-minutes: 240
     permissions:
       contents: read
