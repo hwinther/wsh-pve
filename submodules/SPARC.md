@@ -466,7 +466,7 @@ maintains the patches.
 | `0562-target-sparc-say-a-sun4u-interrupt-vector-is-there-a` | An interrupt vector for a sun4u CPU comes from another thread, which said BUSY before it had written the data. A guest that polls the register could read the words of the vector before (up to 100 of 4000 in `ultra2-ivec-test`). Now BUSY comes last. For every sun4u machine | ours | not in QEMU; its `sparc64_cpu_set_ivec_irq()` has the same order |
 | `0563-target-sparc-send-interrupt-vectors-from-one-sun4u-C` | sun4u: a CPU sends an interrupt vector to another one, and `ASI_UPA_CONFIG` has its number. Only on a machine with more than one CPU | [LEMU `1f47182b`](https://github.com/tenox7/lemu/commit/1f47182b93b51a2391a79291d088a4926e3bde93) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
 | `0564-target-sparc-never-lose-an-interrupt-vector-to-a-slo` | A vector to a CPU that still holds one waits in a queue of 16 instead of a NACK, which OpenBSD can miss | [LEMU `92dcf87a`](https://github.com/tenox7/lemu/commit/92dcf87a36e30be126011723f1e1c5b754f84734), [LEMU `74fa9ffd`](https://github.com/tenox7/lemu/commit/74fa9ffd9ff108e2091a788301a640827a448e4a) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
-| `0565-hw-sparc64-ultra2-a-second-CPU` | `-M ultra2 -smp 2`. One CPU stays the default, with the same saved state as before; no idle halt with two ("The second CPU") | [LEMU `5be8050b`](https://github.com/tenox7/lemu/commit/5be8050b0f6e09e8a6f09c620049ce3aee445c4f), [LEMU `2775be60`](https://github.com/tenox7/lemu/commit/2775be60e3d55af0d17c85fbdc0d16ea3bfceae6) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0565-hw-sparc64-ultra2-a-second-CPU` | `-M ultra2 -smp 2`. One CPU stays the default, with the same saved state as before; no idle halt with two until 0573 ("The second CPU") | [LEMU `5be8050b`](https://github.com/tenox7/lemu/commit/5be8050b0f6e09e8a6f09c620049ce3aee445c4f), [LEMU `2775be60`](https://github.com/tenox7/lemu/commit/2775be60e3d55af0d17c85fbdc0d16ea3bfceae6) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
 | `0566-tests-qtest-test-the-Ultra-2-s-second-CPU-and-its-in` | qtest `ultra2-ivec-test`, 5 cases, and two more in `ultra2-test` | [LEMU `5be8050b`](https://github.com/tenox7/lemu/commit/5be8050b0f6e09e8a6f09c620049ce3aee445c4f), [LEMU `74fa9ffd`](https://github.com/tenox7/lemu/commit/74fa9ffd9ff108e2091a788301a640827a448e4a) ([#150](https://github.com/tenox7/lemu/pull/150)), and ours | not in QEMU (LEMU origin, never proposed there) |
 | `0567-hw-scsi-esp-start-no-I-O-while-the-VM-is-stopped` | ESP (all machines): the next part of a transfer waits when the VM is stopped for a migration or a snapshot; in a live migration its data came too late, and the guest read wrong data | ours | not in QEMU; may send: [write-up](../upstream/qemu-esp-migration-open-commands.md) |
 | `0568-hw-scsi-esp-save-a-transfer-that-is-under-way` | ESP: the data that waits for the guest between two transfers, or a command that waits for the DMA engine, goes with the VM, in the subsection `esp/transfer` that is only sent then | ours | not in QEMU; may send: [write-up](../upstream/qemu-esp-migration-open-commands.md) |
@@ -474,6 +474,12 @@ maintains the patches.
 | `0570-hw-scsi-esp-know-after-a-migration-whether-the-DMA-i` | ESP: whether the DMA is enabled is set from the DMA engine after a load (sun4m's DMA2, Am53C974, FAS366) | ours | not in QEMU; may send: [write-up](../upstream/qemu-esp-migration-open-commands.md) |
 | `0571-hw-scsi-esp-go-on-with-a-command-from-an-older-QEMU` | ESP: reads, and writes that had not started, go on in a snapshot of an older QEMU too | ours | not in QEMU; may send: [write-up](../upstream/qemu-esp-migration-open-commands.md) |
 | `0572-tests-qtest-test-open-SCSI-commands-of-the-ESP-famil` | qtest `esp-migrate-test`: the VM moves at every point of a command, on six boards | ours | not in QEMU; with the fix |
+| `0573-target-sparc-halt-idle-CPUs-of-Solaris-on-a-two-CPU` | `-M ultra2 -smp 2`: an idle Solaris 2.6 to 10 halts both CPUs ("The idle halt of two CPUs"). sun4m's halt for more CPUs (0023) moves to `solaris_idle_mp.c` and serves both | [LEMU `bb97bd8a`](https://github.com/tenox7/lemu/commit/bb97bd8a0eb77b9d06ee19a64a32681392043399) ([#176](https://github.com/tenox7/lemu/pull/176)) | not in QEMU (LEMU origin, never proposed there) |
+| `0574-tests-qtest-test-the-idle-halt-of-two-CPUs-on-the-Ul` | `ultra2-test`, 3 cases: the halt and the wake-up in Solaris 9's and 10's loop, and `idle-halt=off` | [LEMU `bb97bd8a`](https://github.com/tenox7/lemu/commit/bb97bd8a0eb77b9d06ee19a64a32681392043399) ([#176](https://github.com/tenox7/lemu/pull/176)) | not in QEMU (LEMU origin, never proposed there) |
+| `0575-hw-sparc-start-all-the-CPUs-with-Sun-s-SS-20-PROM` | SS-10 and SS-20 with `-smp`: Sun's PROM starts and lists all the CPUs ("The idle halt of two CPUs, and more CPUs") | [LEMU `a4c15636`](https://github.com/tenox7/lemu/commit/a4c156362f7b9c66b27fe23fe760e006f5ff281b) ([#178](https://github.com/tenox7/lemu/pull/178)) | not in QEMU (LEMU origin, never proposed there) |
+| `0576-tests-qtest-test-the-start-of-several-CPUs-with-a-Su` | qtest `sun4m-smp-prom-test` | [LEMU `a4c15636`](https://github.com/tenox7/lemu/commit/a4c156362f7b9c66b27fe23fe760e006f5ff281b) ([#178](https://github.com/tenox7/lemu/pull/178)) | not in QEMU (LEMU origin, never proposed there) |
+| `0577-hw-sparc-sun4m-wake-the-other-CPUs-of-a-loaded-state` | A snapshot or a migration under Sun's PROM left all CPUs but the first stopped for good once they had halted | ours | not in QEMU: it fixes LEMU's code |
+| `0578-tests-qtest-test-a-saved-state-with-a-CPU-that-the-a` | `sun4m-smp-prom-test` case `migrate` for 0577 | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -4392,8 +4398,8 @@ from [andarazoroflove/sparc](https://github.com/andarazoroflove/sparc) (not in t
 
 The Sun SS-20 PROM reaches `ok` and boots with `-cpu TI-SuperSparc-40`, `-50` or `-60` only.
 qemu-server passes `-cpu TI-SuperSparc-50` for SS-20 with `ss20_v2.25_rom` ("Supported profiles").
-With `-smp 2` the PROM reports `Cpu #1 Nothing there`, Solaris lists one CPU and QEMU burns one host
-core (the second vCPU is never started); with 1024 MB Solaris reports `Memory size: 512 Megabytes`.
+With `-smp 2` the PROM reported `Cpu #1 Nothing there`, Solaris listed one CPU and QEMU burned one host
+core (the second vCPU was never started; it is since `wsh/0575`); with 1024 MB Solaris reports `Memory size: 512 Megabytes`.
 A disk installed with OpenBIOS on SS-20 boots with the Sun SS-20 PROM and the reverse (both SS-20,
 `-cpu TI-SuperSparc-50` for the PROM); the SS-10 OpenBIOS install boots on SS-20 too. An SS-5 install doesn't boot on SS-10/SS-20 (above).
 
@@ -4942,10 +4948,9 @@ expects every CPU module to run from reset, read its own MBus module ID from the
 (physical `0xf_e000_2000`, IDs 8-11), report through per-CPU mailboxes in the NVRAM, and be stopped
 and started through the MSI arbiter-enable register (`0xf_e000_1008`). QEMU keeps the secondary CPUs
 halted until they are started the way OpenBIOS does it, so the PROM's probe of the other modules
-times out (`Cpu #1 Nothing there`, "SS-10 and SS-20"). This was read there, not verified on QEMU.
-Making it work would mean changing QEMU's sun4m: under a Sun PROM start all CPUs from reset, add the
-MID register and the arbiter's stop/start semantics. A possible later item, not a small one; no code
-from that repository is in this one.
+times out (`Cpu #1 Nothing there`, "SS-10 and SS-20"). That was so until `wsh/0575` (2027-01-01), LEMU's
+change that does all this ("The idle halt of two CPUs, and more CPUs under Sun's SS-20 PROM"). The profile
+stays at one until qemu-server is changed; no code from the MiSTer repository is in this one.
 
 **512 MB on SS-10/SS-20, a lead that didn't hold.** The same README says their OpenBIOS build splits
 the memory into several `/memory` entries because older ones list all memory in one entry and
@@ -10917,9 +10922,9 @@ The lab runs the same with `sparc64-smp.py` (`smp-ultra2` in `e2e/sparc/matrix.p
 
 **Starts.** 60 resets up to the boot loader and 14 full boots with two CPUs (NetBSD, Solaris 9), each with both CPUs in the guest: none failed.
 
-**With two CPUs an idle guest keeps two host cores busy.** The idle halt is off then: a CPU could halt just when the other gives
-it work, which `sparc64_idle.c` doesn't look at. So take the second CPU only for a guest that has parallel work.
-The halt for two CPUs is open work (`ROADMAP.md`).
+**With two CPUs an idle guest keeps two host cores busy, except Solaris** (since `wsh/0573`, next section). The halt of `sparc64_idle.c`
+is off then: a CPU could halt just when the other gives it work. So for the BSDs and Linux take the second CPU only for a guest that has
+parallel work. Their halt with two CPUs is open work (`ROADMAP.md`).
 
 **One CPU, before and after.** RAM snapshots go from 11.1.3-7+wsh20 to this series and back, on sun4u and the Ultra 2, and the new
 sections are not in them. One guest was moved between the two builds up to 20 times and timed after each move. The table has QEMU's CPU
@@ -10951,6 +10956,56 @@ The idle halt does not take effect with it; why was not looked into. The normal 
 **Not tested:** FreeBSD, Solaris 2.6 to 8 and 10 and Linux before 7.0 with two CPUs, X on the cg6 with two CPUs, a real node.
 
 
+### The idle halt of two CPUs, and more CPUs under Sun's SS-20 PROM (`wsh/0573`-`0578`, 2027-01-01)
+
+Two changes of LEMU, by Jade Nekotenshi: [tenox7/lemu#176](https://github.com/tenox7/lemu/pull/176) and [tenox7/lemu#178](https://github.com/tenox7/lemu/pull/178).
+
+**The idle halt of two CPUs (`wsh/0573`, Ultra 2).** With more than one CPU Solaris runs another idle loop, which calls `disp_getwork()`.
+sun4m has had a halt there since 0023, and the same code now serves sun4u (`target/sparc/solaris_idle_mp.c`). The CPU that queues work
+lowers `%pil` afterwards, and that wakes the halted one; a timer wakes it after 10 ms in any case. Solaris 2.6 to 10 are recognised.
+NetBSD, OpenBSD, FreeBSD and Linux still spin with two CPUs. `-M ultra2,idle-halt=off` turns the halt off.
+
+**All CPUs under Sun's PROM (`wsh/0575`, SS-10 and SS-20).** The PROM expects every CPU to run from reset, to read its own module ID
+from the IOMMU, and to be stopped and let go through the arbiter enable register. QEMU now does that, and each module has its own MXCC
+registers. The PROM doesn't wait for the other CPUs, it counts on being slow. So QEMU holds the CPU that starts others
+back until those have had some time on the host. It does the same when a kernel calls the PROM to start or wake a CPU. Nothing
+changes with OpenBIOS.
+
+**Ours, `wsh/0577`.** Loading a state resets the machine first, and the reset keeps CPUs 1 to 3 off the bus until the PROM lets them
+go. In a loaded state that never happened, so a CPU that had halted in Solaris's idle loop stayed halted. LEMU has the same fault.
+
+**What replaced ours:** nothing of ours was dropped. LEMU's `solaris_idle_mp.c` is our 0023, moved. What is ours and stays: the idle
+loops of Solaris 2.5.1 and Linux 2.4 and 2.6 with one CPU, `mxcc-stream-rdy`, `env->upa_mp`, and `%pil` writes that look for an
+interrupt only when needed (0443); the wake-up comes before that.
+
+**Results** (lab, 2027-01-01, each case once; idle is QEMU's use of one host core):
+
+| Guest | CPUs | Idle before | Idle now | Load |
+| --- | --- | --- | --- | --- |
+| Solaris 9, Ultra 2 | 2 | 200.4% | 6.4% | 71 rounds, no wrong result |
+| Solaris 9, Ultra 2 | 1 | 3.0% | 3.1% | - |
+| NetBSD 11.1, Ultra 2 | 2 | 201% (2026-12-30) | 200.4% | 126 rounds, no wrong result |
+| Solaris 9, sun4u | 1 | 2.5% | 2.5% | - |
+| Solaris 2.6, SS-5, OpenBIOS | 1 | 3.0% | 2.9% | - |
+| Solaris 2.6, SS-20, Sun's PROM | 2 | one CPU found | 4.6% | 39 rounds, no wrong result |
+| Solaris 2.6, SS-20, Sun's PROM | 4 | one CPU found | not measured | 46 rounds, no wrong result |
+| Solaris 2.6, SS-10, Sun's PROM | 2 | one CPU found | not measured | 21 rounds, no wrong result |
+
+The SS-20 PROM started six times with 4 CPUs on a busy host found all 4 each time. The cases are `lemu-ultra2-smp` and
+`lemu-sun4m-smp` of `e2e/sparc/matrix.py`.
+
+**Saved states** (RAM snapshots and live migrations of Solaris 9 on the Ultra 2 and 2.6 on the SS-20):
+
+- One CPU: both ways between 11.1.3-7+wsh22 and this.
+- Two CPUs on the Ultra 2, from wsh22 to this: loads, and the guest idles at 5% from then on.
+- Two CPUs, back to wsh22: refused (`VM subsection 'cpu/solaris_idle_mp' in 'cpu' does not exist`) while a CPU is halted in the idle
+  loop, so nearly always in an idle guest. Under load it loaded.
+- Two CPUs on the SS-20, this to this: 2 snapshots and 2 live migrations, both CPUs on-line and idle at 5% after each. Without `0577`
+  the guest gave no answer on its console within 120 s of the first snapshot.
+- Not solved, as LEMU says too: a state saved while one CPU waits for another in the PROM may not resume.
+
+**In PVE** two CPUs on the Ultra 2 need no change. qemu-server still takes one CPU only with `ss20_v2.25_rom` and `ss10_v2.25_rom`
+(`ROADMAP.md`).
 ### SCSI commands of the ESP in a migration (`wsh/0567`-`0572`, 2026-12-31)
 
 A snapshot with RAM or a live migration in the middle of a SCSI command lost the command. The guest waited for its driver's timeout

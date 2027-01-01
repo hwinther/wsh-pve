@@ -12,6 +12,7 @@ come after that, not before.
 
 | Area | State | PRs |
 | --- | --- | --- |
+| Sun Ultra 2 with two CPUs: an idle Solaris takes about 5% of a host core instead of 200% (pve-qemu `wsh/0573`, tenox7/lemu#176). SS-10 and SS-20 under Sun's own PROM start all their CPUs (`wsh/0575`, tenox7/lemu#178), not yet offered by qemu-server; ours on top: they go on after a snapshot or a migration (`wsh/0577`). Both changes are by Jade Nekotenshi (`submodules/SPARC.md`, "The idle halt of two CPUs") | open | (this PR) |
 | Every machine with an ESP (Sun Ultra 2, sun4m, Am53C974 and DC390 cards): a snapshot with RAM or a live migration under disk load could lose a SCSI command, and the guest stood still until its driver gave up (OpenBSD on the Ultra 2: 57 s, in 4 of 30 snapshots). The controller did not save the data that waits in it, and started I/O while the VM was stopped. With the Am53C974 cards the guest's next bus reset then ended QEMU. pve-qemu `wsh/0567`-`0571`, qtest `wsh/0572` (`submodules/SPARC.md`, "SCSI commands of the ESP in a migration"). Lab, moved 30 times under disk load: OpenBSD on the Ultra 2 lost 2 commands in snapshots and 4 in live migrations before, none now; NetBSD on the SS-5 1 before, none now. Not yet run through PVE | open | (this PR) |
 | SS-5: recordings in NetBSD had silence in them on a busy host (a 400 Hz tone came out as 222 Hz): the CS4231 took them through its output mixer, which NetBSD leaves on. pve-qemu `wsh/0560`, qtest `wsh/0561` (`submodules/SPARC.md`, "Recordings with gaps while the CS4231 mixes"). Playing the input through the mixer can still have gaps then | this PR |
 | sun4u with the Creator3D (`submodules/SPARC.md`, "The Creator3D: overlays, moving windows and Solaris 2.6 and 7"): X never came up in Solaris 2.6 and 7, windows with an overlay visual stayed empty in Solaris 9 and 10, polygons were up to a pixel off, and moving windows flashed in wrong colours. pve-qemu `wsh/0533`-`0539`, each with a qtest that fails without it but the last, which is style only. Two parts are LEMU's, one more is based on it. States move both ways between this and 11.1.3-7+wsh12. Not yet run through PVE | open | (this PR) |
@@ -1384,8 +1385,9 @@ merged; what is left of them is item 2 under "Next".
   - a test on a real node: a live migration between two nodes, backup and restore;
   - `qm shutdown` in Solaris 9, NetBSD and Debian, which ignore the power button (`wsh/0556`): no fix planned, PVE says to shut down
     in the guest;
-  - idle halt with two CPUs: an idle guest keeps two host cores busy (201% measured, 3-6% with one CPU). A CPU may only halt
-    when no vector from the other is on its way, and that vector must wake it (`target/sparc/sparc64_idle.c`);
+  - idle halt with two CPUs for NetBSD, OpenBSD, FreeBSD and Linux: an idle guest keeps two host cores busy (200% measured). Solaris
+    2.6 to 10 is halted since 2027-01-01 (`wsh/0573`). The others need the same: the CPU that queues work has to wake the halted one
+    (`target/sparc/solaris_idle_mp.c`), and each kernel does that in another way;
   - snapshots with RAM and live migrations under disk load through PVE, also between two nodes, after the ESP's fix (`wsh/0567`-`0572`);
   - Linux's clock is slow when OpenBoot 3.25 measures the CPU's 300 MHz too high at its start (302-328 MHz in 20 resets with one CPU
     on a busy host). Find how it measures, and what in the timer or `%tick` makes it late;
@@ -1516,13 +1518,10 @@ merged; what is left of them is item 2 under "Next".
   runs). OpenBIOS has no practical coverage. A report as an artifact or PR comment, never a
   required check: coverage shows code ran, not that anything was asserted.
 - **Recordings from the weekly run** into the `media` release (`publish_media`, off by default).
-- **More than one CPU under the SS-20 Sun PROM.** OBP 2.25 doesn't read the CPU count from QEMU; it
-  expects every CPU module to run from reset, find its MBus module ID in the MSI's MID register and
-  be stopped and started through the MSI arbiter, while QEMU keeps the other CPUs halted until an
-  OpenBIOS-style start (`Cpu #1 Nothing there`). The map is the documented OBP 2.25 disassembly in
-  MiSTer-devel/SunSparcStation20_MiSTer (`docs/rom-disassembly/ss20-obp-2.25/`), read but not
-  verified on QEMU; it would mean changes to QEMU's sun4m and isn't small (`submodules/SPARC.md`,
-  "SMP").
+- **More than one CPU under Sun's SS-20 and SS-10 PROMs, in PVE.** QEMU can do it since 2027-01-01 (pve-qemu `wsh/0575`-`0578`,
+  from tenox7/lemu#178); Solaris 2.6 ran with 2 and 4 CPUs on the SS-20 in the lab. Left: `max-cpus` of `ss20_v2.25_rom` and
+  `ss10_v2.25_rom` in qemu-server and pve-manager (1 today) with their tests and messages, the user guide, and a run through PVE.
+  A state saved while one CPU waits for another in the PROM (its start, or a kernel starting a CPU) may not resume.
 - **Sun's SS-600MP boot PROM, and a second CPU under SunOS 4.1.2: scoped** (2026-11-22,
   `submodules/SPARC.md`, "Sun's own SS-600MP boot PROM"). The 600MP PROM knows the Cypress/Ross
   605, the Ross 625 and the SuperSPARC (with or without MXCC), so QEMU's SuperSPARC is a module it
@@ -1587,7 +1586,7 @@ merged; what is left of them is item 2 under "Next".
   - **Unlocks:** Sun's PROM only when its POST passes. No older SunOS (4.1.2 is the first sun4m release). Solaris 2.6's refusal is the kernel refusing the machine by name (any firmware); 2.1-2.5.1 run (6g).
 - **Sun Ultra 80 (sun4u, up to four CPUs) in PVE: the next Sun machine, waiting for LEMU** (#902, 2026-12-31).
   tenox7/lemu#186 adds `-M ultra80`, an Ultra 80 / Enterprise 420R. It builds on tenox7/lemu#176 (idle halt
-  with two CPUs). Both are open; nothing is taken in before they are merged there.
+  with two CPUs), which is merged and in our series (`wsh/0573`). #186 is taken in once it is merged there.
   - **What it brings:** 1-4 UltraSPARC-II, up to 4 GB, the Psycho PCI bridge, two 53C875 SCSI channels, `hme`,
     CS4231 sound, one or two Creators and/or a PGX64, and Sun's OpenBoot 3.31.
   - **Tested by its author, not by us:** Solaris 8, 9 and 10 with four CPUs, on an Apple M-series Mac. Solaris 8

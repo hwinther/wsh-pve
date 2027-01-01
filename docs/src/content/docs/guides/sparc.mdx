@@ -289,8 +289,9 @@ A later upgrade of `pve-qemu-kvm` takes over a copy you installed.
   NetBSD and Debian label a blank disk themselves. Answer no when Solaris asks about power management, or it may shut an idle machine down.
 - **Also built in:** the network device, the CS4231 sound chip (Add → Audio Device), one floppy drive and two serial
   ports.
-- **A second CPU** (Hardware → Processors, 2 cores or 2 sockets) makes parallel work up to twice as fast. An idle guest with
-  two CPUs keeps two host cores busy, with one CPU a few percent of one, so take it only for work that uses it. OpenBSD needs its
+- **A second CPU** (Hardware → Processors, 2 cores or 2 sockets) makes parallel work up to twice as fast. An idle Solaris
+  2.6 to 10 with two CPUs takes a few percent of a host core with a `pve-qemu-kvm` newer than 11.1.3-7+wsh23. Any other idle guest keeps
+  two host cores busy, with one CPU a few percent of one, so take it only for work that uses it. OpenBSD needs its
   `bsd.mp` kernel and Debian its `-smp` kernel; Solaris and NetBSD use both CPUs as installed.
 - **Refused, with a message:** more than two CPUs, other memory sizes, other displays (`std`, `ffb`), a second
   network device or another model, IDE, SATA and VirtIO disks, PCI and USB devices, the guest agent. The machine of an existing
