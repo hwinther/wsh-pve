@@ -476,8 +476,8 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0574-tests-qtest-test-the-idle-halt-of-two-CPUs-on-the-Ul | LEMU origin | target/sparc: halt idle CPUs of Solaris on a two-CPU Ultra 2 | [`bb97bd8a0e`](https://github.com/tenox7/lemu/commit/bb97bd8a0eb77b9d06ee19a64a32681392043399) | [#176](https://github.com/tenox7/lemu/pull/176), merged | the tests of that commit. Never to QEMU |
 | wsh/0575-hw-sparc-start-all-the-CPUs-with-Sun-s-SS-20-PROM | LEMU origin | hw/sparc: start all the CPUs with Sun's SS-20 PROM | [`a4c156362f`](https://github.com/tenox7/lemu/commit/a4c156362f7b9c66b27fe23fe760e006f5ff281b) | [#178](https://github.com/tenox7/lemu/pull/178), merged | next to our `mxcc-stream-rdy`. Never to QEMU |
 | wsh/0576-tests-qtest-test-the-start-of-several-CPUs-with-a-Su | LEMU origin | hw/sparc: start all the CPUs with Sun's SS-20 PROM | [`a4c156362f`](https://github.com/tenox7/lemu/commit/a4c156362f7b9c66b27fe23fe760e006f5ff281b) | [#178](https://github.com/tenox7/lemu/pull/178), merged | the test of that commit. Never to QEMU |
-| wsh/0577-hw-sparc-sun4m-wake-the-other-CPUs-of-a-loaded-state | ours, on LEMU's #178 | - | none | none | LEMU's `master` (`5f69c20a2f`) has the fault. Not offered yet |
-| wsh/0578-tests-qtest-test-a-saved-state-with-a-CPU-that-the-a | ours | - | none | none | not offered yet |
+| wsh/0577-target-sparc-save-which-CPUs-the-MBus-arbiter-has-st | LEMU origin | target/sparc: save which CPUs the MBus arbiter has stopped | [`0f34a5653c`](https://github.com/tenox7/lemu/commit/0f34a5653c3275978f8e5b79d26eaa4d2b966b2c) | master, merged | same code, in place of our own fix of #934. Never to QEMU |
+| wsh/0578-tests-qtest-test-a-saved-state-with-CPUs-that-the-ar | LEMU origin | target/sparc: save which CPUs the MBus arbiter has stopped | [`0f34a5653c`](https://github.com/tenox7/lemu/commit/0f34a5653c3275978f8e5b79d26eaa4d2b966b2c) | master, merged | the test of that commit; the case `migrate-again` is ours and not in LEMU. Never to QEMU |
 
 | OpenBIOS patch | class | LEMU side (file, commit subject) | hash | branch | status |
 |---|---|---|---|---|---|

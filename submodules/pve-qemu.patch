@@ -77,7 +77,7 @@ index a6c0e8d..50cf1d1 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..b883289 100644
+index 542c06b..a4104c0 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
 @@ -95,3 +95,503 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
@@ -582,8 +582,8 @@ index 542c06b..b883289 100644
 +wsh/0574-tests-qtest-test-the-idle-halt-of-two-CPUs-on-the-Ul.patch
 +wsh/0575-hw-sparc-start-all-the-CPUs-with-Sun-s-SS-20-PROM.patch
 +wsh/0576-tests-qtest-test-the-start-of-several-CPUs-with-a-Su.patch
-+wsh/0577-hw-sparc-sun4m-wake-the-other-CPUs-of-a-loaded-state.patch
-+wsh/0578-tests-qtest-test-a-saved-state-with-a-CPU-that-the-a.patch
++wsh/0577-target-sparc-save-which-CPUs-the-MBus-arbiter-has-st.patch
++wsh/0578-tests-qtest-test-a-saved-state-with-CPUs-that-the-ar.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -140339,148 +140339,178 @@ index 0000000..c9f1c27
 ++    qtest_add_data_func("/sun4m-smp-prom/SS-20/mxcc", "SS-20", test_mxcc);
 ++    return g_test_run();
 ++}
-diff --git a/debian/patches/wsh/0577-hw-sparc-sun4m-wake-the-other-CPUs-of-a-loaded-state.patch b/debian/patches/wsh/0577-hw-sparc-sun4m-wake-the-other-CPUs-of-a-loaded-state.patch
+diff --git a/debian/patches/wsh/0577-target-sparc-save-which-CPUs-the-MBus-arbiter-has-st.patch b/debian/patches/wsh/0577-target-sparc-save-which-CPUs-the-MBus-arbiter-has-st.patch
 new file mode 100644
-index 0000000..3f94160
+index 0000000..12d17ca
 --- /dev/null
-+++ b/debian/patches/wsh/0577-hw-sparc-sun4m-wake-the-other-CPUs-of-a-loaded-state.patch
-@@ -0,0 +1,114 @@
-+From: Hans Christian Winther-Sørensen <hc@wsh.no>
-+Subject: [PATCH] hw/sparc/sun4m: wake the other CPUs of a loaded state under Sun's PROM
++++ b/debian/patches/wsh/0577-target-sparc-save-which-CPUs-the-MBus-arbiter-has-st.patch
+@@ -0,0 +1,131 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] target/sparc: save which CPUs the MBus arbiter has stopped
 +
-+Since all CPUs start with Sun's PROM on the SS-10 and SS-20, a reset keeps the
-+others off the MBus until the PROM has stopped them once. Loading a saved state
-+or an incoming migration resets the machine first, and nothing in the state
-+took that back: a CPU that the state had halted, as Solaris's idle loop does,
-+was never woken, and one that the PROM let go later stayed stopped.
++A reset stops all CPUs but the first until the PROM lets them go, and
++loading a saved state starts with a reset. The flag wasn't in the saved
++state, so after a load the other CPUs of an SS-10 or SS-20 never woke up
++again once they were idle: Solaris 9 with four CPUs hung.
 +
-+Loading the IOMMU's registers now says so on the mbus-grant lines, and the CPUs
-+take what the arbiter enable register of the state says, no more. The format of
-+the state is the same.
++Save the flag, and let the CPUs go when the state has none, as in states
++from before. Test it with a state saved while the CPUs are stopped.
 +
-+Not solved: a state saved while one CPU waits for another in the PROM does not
-+say so, as before.
++Takes the place of our own fix for the same fault, which had this number
++before. The code is LEMU's as it is; the test is the next patch.
 +
-+Never for QEMU: it fixes LEMU's code.
++Never for QEMU: this is LEMU's code.
 +
-+Forwarded: no (changes LEMU-origin code, not for QEMU)
-+
-+Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++Origin: https://github.com/tenox7/lemu/commit/0f34a5653c3275978f8e5b79d26eaa4d2b966b2c
 +---
 +diff --git a/hw/sparc/sun4m.c b/hw/sparc/sun4m.c
-+index 91587e3..84bf9d0 100644
++index 91587e3..0cbe508 100644
 +--- a/hw/sparc/sun4m.c
 ++++ b/hw/sparc/sun4m.c
-+@@ -648,6 +648,15 @@ static void cpu_set_mbus_grant(void *opaque, int n, int level)
-+                     (current_cpu == first_cpu || !prom_runs(current_cpu));
-+     int n_cpu = CPU(cpu)->cpu_index;
++@@ -348,11 +348,9 @@ static void cpu_kick_irq(SPARCCPU *cpu)
++  * After a reset the first CPU also has to stop the others before they get
++  * far. All start at once there, but here a CPU's thread may start late, so
++  * the others wait until the PROM has stopped them once.
+++ *
+++ * The reasons for a CPU to stand still are the MBUS_STALL_* bits.
++  */
++-#define MBUS_STALL_ARBITER  1   /* its bit in the arbiter is clear */
++-#define MBUS_STALL_HANDOVER 2   /* it has let another CPU go */
++-#define MBUS_STALL_RESET    4   /* the PROM hasn't stopped it since a reset */
++-#define MBUS_STALL_TIMER    8   /* another CPU measures its delay loop */
 + 
-++    if (level & IOMMU_GRANT_LOADED) {
-++        /*
-++         * A saved state, loaded after that of the CPUs: what the reset before
-++         * it set up here doesn't hold for it. Whether the CPU is halted came
-++         * with its own state.
-++         */
-++        cpu->env.mbus_stalled = level & IOMMU_GRANT ? 0 : MBUS_STALL_ARBITER;
-++        return;
-++    }
-+     if (CPU(cpu) == first_cpu) {
-+         if (handover) {
-+             bool waits = timer_pending(mbus_handover_timer) &&
-+diff --git a/hw/sparc/sun4m_iommu.c b/hw/sparc/sun4m_iommu.c
-+index 4818425..d8380f2 100644
-+--- a/hw/sparc/sun4m_iommu.c
-++++ b/hw/sparc/sun4m_iommu.c
-+@@ -171,13 +171,14 @@ static uint64_t iommu_mem_read(void *opaque, hwaddr addr,
-+     return ret;
-+ }
-+ 
-+-static void iommu_update_mbus_grant(IOMMUState *s)
-++static void iommu_update_mbus_grant(IOMMUState *s, int flags)
-+ {
-+     int i;
-+ 
-+     for (i = 0; i < IOMMU_MBUS_MASTERS; i++) {
-+-        qemu_set_irq(s->mbus_grant[i],
-+-                     !!(s->regs[IOMMU_AER] & (IOMMU_AER_EN_P0_ARB << i)));
-++        bool grant = s->regs[IOMMU_AER] & (IOMMU_AER_EN_P0_ARB << i);
++ /* host CPU time the others get while that CPU stands still */
++ #define MBUS_HANDOVER_NS    (10 * SCALE_MS)
++diff --git a/target/sparc/cpu.h b/target/sparc/cpu.h
++index a8144b5..eb6c93e 100644
++--- a/target/sparc/cpu.h
+++++ b/target/sparc/cpu.h
++@@ -499,6 +499,13 @@ typedef union {
++    };
++ } SparcV9MMU;
++ #endif
 ++
-++        qemu_set_irq(s->mbus_grant[i], (grant ? IOMMU_GRANT : 0) | flags);
-+     }
-+ }
+++/* Why a CPU is kept off the MBus, see hw/sparc/sun4m.c */
+++#define MBUS_STALL_ARBITER  1   /* its bit in the arbiter is clear */
+++#define MBUS_STALL_HANDOVER 2   /* it has let another CPU go */
+++#define MBUS_STALL_RESET    4   /* the PROM hasn't stopped it since a reset */
+++#define MBUS_STALL_TIMER    8   /* another CPU measures its delay loop */
+++
++ struct CPUArchState {
++     target_ulong gregs[8]; /* general registers */
++     target_ulong *regwptr; /* pointer to current register window */
++diff --git a/target/sparc/machine.c b/target/sparc/machine.c
++index abbb966..9411eb2 100644
++--- a/target/sparc/machine.c
+++++ b/target/sparc/machine.c
++@@ -331,6 +331,54 @@ static const VMStateDescription vmstate_solaris_idle_mp = {
++     },
++ };
 + 
-+@@ -238,7 +239,7 @@ static void iommu_mem_write(void *opaque, hwaddr addr,
-+         break;
-+     case IOMMU_AER:
-+         s->regs[saddr] = (val & IOMMU_AER_MASK) | IOMMU_AER_EN_P0_ARB;
-+-        iommu_update_mbus_grant(s);
-++        iommu_update_mbus_grant(s, 0);
-+         break;
-+     case IOMMU_AFSR:
-+         s->regs[saddr] = (val & IOMMU_AFSR_MASK) | IOMMU_AFSR_RESV;
-+@@ -421,7 +422,7 @@ static IOMMUTLBEntry sun4m_translate_iommu(IOMMUMemoryRegion *iommu,
-+ 
-+ static int iommu_post_load(void *opaque, int version_id)
+++#ifndef TARGET_SPARC64
+++/*
+++ * A CPU that the MBus arbiter of the SS-10 and SS-20 keeps off the bus. The
+++ * reset before a load stops all but the first, so a stream without this
+++ * lets them go. The waits of a handover in the PROM end here, as their
+++ * timers stay behind: the PROM then only lacks the help on a busy host.
+++ */
+++static bool mbus_stalled_needed(void *opaque)
+++{
+++    SPARCCPU *cpu = opaque;
+++
+++    return cpu->env.mbus_stalled != 0;
+++}
+++
+++static int mbus_stalled_post_load(void *opaque, int version_id)
+++{
+++    SPARCCPU *cpu = opaque;
+++    CPUState *cs = CPU(cpu);
+++
+++    cpu->env.mbus_stalled &= MBUS_STALL_ARBITER | MBUS_STALL_RESET;
+++    if (!cpu->env.mbus_stalled) {
+++        cpu_reset_interrupt(cs, CPU_INTERRUPT_HALT);
+++        cs->halted = 0;
+++    }
+++    return 0;
+++}
+++
+++static const VMStateDescription vmstate_mbus_stalled = {
+++    .name = "cpu/mbus_stalled",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = mbus_stalled_needed,
+++    .post_load = mbus_stalled_post_load,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT8(env.mbus_stalled, SPARCCPU),
+++        VMSTATE_END_OF_LIST()
+++    },
+++};
+++
+++static int cpu_pre_load(void *opaque)
+++{
+++    SPARCCPU *cpu = opaque;
+++
+++    cpu->env.mbus_stalled = 0;
+++    return 0;
+++}
+++#endif
+++
++ static int cpu_pre_save(void *opaque)
 + {
-+-    iommu_update_mbus_grant(opaque);
-++    iommu_update_mbus_grant(opaque, IOMMU_GRANT_LOADED);
-+     return 0;
-+ }
-+ 
-+@@ -448,7 +449,7 @@ static void iommu_reset(DeviceState *d)
-+     s->regs[IOMMU_AFSR] = IOMMU_AFSR_RESV;
-+     s->regs[IOMMU_AER] = IOMMU_AER_EN_P0_ARB | IOMMU_AER_EN_P1_ARB;
-+     s->regs[IOMMU_MASK_ID] = IOMMU_TS_MASK;
-+-    iommu_update_mbus_grant(s);
-++    iommu_update_mbus_grant(s, 0);
-+ }
-+ 
-+ static void iommu_realize(DeviceState *ds, Error **errp)
-+diff --git a/include/hw/sparc/sun4m_iommu.h b/include/hw/sparc/sun4m_iommu.h
-+index 8498a35..be32cf5 100644
-+--- a/include/hw/sparc/sun4m_iommu.h
-++++ b/include/hw/sparc/sun4m_iommu.h
-+@@ -30,6 +30,9 @@
-+ 
-+ #define IOMMU_NREGS         (4 * 4096 / 4)
-+ #define IOMMU_MBUS_MASTERS  4
-++/* the levels of the mbus-grant lines */
-++#define IOMMU_GRANT         1       /* the master's bit is set */
-++#define IOMMU_GRANT_LOADED  2       /* by a saved state, not by a CPU */
-+ 
-+ struct IOMMUState {
-+     SysBusDevice parent_obj;
-+@@ -41,7 +44,7 @@ struct IOMMUState {
-+     uint32_t regs[IOMMU_NREGS];
-+     hwaddr iostart;
-+     qemu_irq irq;
-+-    /* the arbiter enable bits of MBus masters 0x8 to 0xb */
-++    /* the arbiter enable bits of MBus masters 0x8 to 0xb (IOMMU_GRANT_*) */
-+     qemu_irq mbus_grant[IOMMU_MBUS_MASTERS];
-+     bool read_fault_irq; /* interrupt the CPU for a faulting read too */
-+     uint32_t version;
-diff --git a/debian/patches/wsh/0578-tests-qtest-test-a-saved-state-with-a-CPU-that-the-a.patch b/debian/patches/wsh/0578-tests-qtest-test-a-saved-state-with-a-CPU-that-the-a.patch
++     SPARCCPU *cpu = opaque;
++@@ -446,6 +494,9 @@ const VMStateDescription vmstate_sparc_cpu = {
++     .name = "cpu",
++     .version_id = SPARC_VMSTATE_VER,
++     .minimum_version_id = SPARC_VMSTATE_VER,
+++#ifndef TARGET_SPARC64
+++    .pre_load = cpu_pre_load,
+++#endif
++     .pre_save = cpu_pre_save,
++     .fields = (const VMStateField[]) {
++         VMSTATE_UINTTL_ARRAY(env.gregs, SPARCCPU, 8),
++@@ -549,6 +600,7 @@ const VMStateDescription vmstate_sparc_cpu = {
++     .subsections = (const VMStateDescription * const []) {
++         &vmstate_fq,
++         &vmstate_fp_pending,
+++        &vmstate_mbus_stalled,
++         &vmstate_solaris_idle_mp,
++         &vmstate_sbuf_diag,
++         &vmstate_cache_diag,
+diff --git a/debian/patches/wsh/0578-tests-qtest-test-a-saved-state-with-CPUs-that-the-ar.patch b/debian/patches/wsh/0578-tests-qtest-test-a-saved-state-with-CPUs-that-the-ar.patch
 new file mode 100644
-index 0000000..2061371
+index 0000000..98e87b8
 --- /dev/null
-+++ b/debian/patches/wsh/0578-tests-qtest-test-a-saved-state-with-a-CPU-that-the-a.patch
-@@ -0,0 +1,171 @@
-+From: Hans Christian Winther-Sørensen <hc@wsh.no>
-+Subject: [PATCH] tests/qtest: test a saved state with a CPU that the arbiter has stopped
++++ b/debian/patches/wsh/0578-tests-qtest-test-a-saved-state-with-CPUs-that-the-ar.patch
+@@ -0,0 +1,263 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] tests/qtest: test a saved state with CPUs that the arbiter has stopped
 +
-+sun4m-smp-prom-test: the first CPU of an SS-20 stops the second, the machine is
-+saved and loaded in a new QEMU, and the second has to go on there once the
-+first lets it go.
++sun4m-smp-prom-test, case migrate, LEMU's: an SS-20 is saved while the PROM
++has stopped all CPUs but the first. After the load they wait until it lets
++them go, and then all of them run.
 +
-+Forwarded: no (tests LEMU-origin code, not for QEMU)
++Case migrate-again is ours, from the test that had this number before: the
++CPU that is stopped had been let go and was running.
 +
-+Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++Never for QEMU: it tests LEMU's code.
++
++Origin: https://github.com/tenox7/lemu/commit/0f34a5653c3275978f8e5b79d26eaa4d2b966b2c
 +---
 +diff --git a/tests/qtest/sun4m-smp-prom-test.c b/tests/qtest/sun4m-smp-prom-test.c
-+index 2c459dc..0da75ec 100644
++index 2c459dc..b958d96 100644
 +--- a/tests/qtest/sun4m-smp-prom-test.c
 ++++ b/tests/qtest/sun4m-smp-prom-test.c
-+@@ -17,6 +17,7 @@
++@@ -6,7 +6,8 @@
++  * in the IOMMU's arbiter enable register and set them again. The PROM here
++  * reads its MBus module ID from the arbitration enable register and stores
++  * it in RAM. The first CPU then waits a while, notes what the others have
++- * stored so far (nothing), stops them and lets them go.
+++ * stored so far (nothing), stops them and, when the test says so, lets them
+++ * go. In the end each CPU counts in RAM, to show that it runs.
++  *
++  * Each module's MXCC registers are in its own MBus space, and the port
++  * register there has the module ID.
++@@ -17,10 +18,14 @@
 + #include "qemu/osdep.h"
 + #include "libqtest.h"
 + #include "qemu/bswap.h"
@@ -140488,63 +140518,134 @@ index 0000000..2061371
 + 
 + #define RAM_ID(cpu)     (0x1000ULL + 4 * (cpu))
 + #define RAM_EARLY       0x1010ULL
-+@@ -26,6 +27,26 @@
++ #define RAM_DONE        0x1014ULL
+++#define RAM_STOPPED     0x1018ULL
+++#define RAM_GO          0x101cULL
+++#define RAM_COUNT(cpu)  (0x1020ULL + 4 * (cpu))
++ 
++ #define MXCC_BASE       0xff8c00000ULL
 + #define MXCC_MODULE     0x1000000ULL
-+ #define MXCC_PORT       0xf04
-+ 
-++#define RAM_COUNT       0x1020ULL
-++#define RAM_STOPPED     0x1024ULL
-++#define RAM_GO          0x1028ULL
-++
-++static char *write_code(const uint32_t *code, int words)
-++{
-++    g_autofree uint32_t *be = g_new(uint32_t, words);
-++    char *path = NULL;
-++    int fd, i;
-++
-++    for (i = 0; i < words; i++) {
-++        be[i] = cpu_to_be32(code[i]);
-++    }
-++    fd = g_file_open_tmp("sun4m-smp-prom-XXXXXX", &path, NULL);
-++    g_assert_cmpint(fd, >=, 0);
-++    g_assert_cmpint(write(fd, be, words * 4), ==, words * 4);
-++    close(fd);
-++    return path;
-++}
-++
-+ static char *write_prom(void)
-+ {
-+     static const uint32_t code[] = {
-+@@ -56,18 +77,8 @@ static char *write_prom(void)
-+         0x10800000,             /* stop: b    stop */
-+         0x01000000,             /*       nop */
++@@ -37,7 +42,7 @@ static char *write_prom(void)
++         0x8928e002,             /*      sll   %g3, 2, %g4 */
++         0xc4260004,             /*      st    %g2, [%i0 + %g4] */
++         0x8090c000,             /*      tst   %g3 */
++-        0x12800010,             /*      bne   stop */
+++        0x12800014,             /*      bne   stop */
++         0x0b000400,             /*       sethi %hi(0x100000), %g5 */
++         0x8aa16001,             /* 1:   deccc %g5 */
++         0x12bfffff,             /*      bne   1b */
++@@ -48,13 +53,20 @@ static char *write_prom(void)
++         0x82106008,             /*      or    %g1, 8, %g1 */
++         0x84102001,             /*      mov   1, %g2 */
++         0xc4a045e0,             /*      sta   %g2, [%g1] 0x2f */
++-        0x8410200f,             /*      mov   0xf, %g2 */
+++        0xc4262018,             /*      st    %g2, [%i0 + 0x18] */
+++        0xc406201c,             /* 2:   ld    [%i0 + 0x1c], %g2 */
+++        0x80908000,             /*      tst   %g2 */
+++        0x02bffffe,             /*      be    2b */
+++        0x8410200f,             /*       mov  0xf, %g2 */
++         0xc4a045e0,             /*      sta   %g2, [%g1] 0x2f */
++         0x84102001,             /*      mov   1, %g2 */
++         0xc4262014,             /*      st    %g2, [%i0 + 0x14] */
++         0x01000000,             /*      nop */
++-        0x10800000,             /* stop: b    stop */
++-        0x01000000,             /*       nop */
+++        0x8c060004,             /* stop: add  %i0, %g4, %g6 */
+++        0xc401a020,             /* 1:   ld    [%g6 + 0x20], %g2 */
+++        0x8400a001,             /*      inc   %g2 */
+++        0x10bffffe,             /*      b     1b */
+++        0xc421a020,             /*       st   %g2, [%g6 + 0x20] */
 +     };
-+-    uint32_t be[ARRAY_SIZE(code)];
-+-    char *path = NULL;
-+-    int fd, i;
++     uint32_t be[ARRAY_SIZE(code)];
++     char *path = NULL;
++@@ -84,6 +96,7 @@ static void check_start(QTestState *qts, unsigned int cpus)
++ {
++     unsigned int i;
 + 
-+-    for (i = 0; i < ARRAY_SIZE(code); i++) {
-+-        be[i] = cpu_to_be32(code[i]);
-+-    }
-+-    fd = g_file_open_tmp("sun4m-smp-prom-XXXXXX", &path, NULL);
-+-    g_assert_cmpint(fd, >=, 0);
-+-    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
-+-    close(fd);
-+-    return path;
-++    return write_code(code, ARRAY_SIZE(code));
-+ }
-+ 
-+ static void wait_for(QTestState *qts, uint64_t addr, uint32_t value)
-+@@ -116,6 +127,93 @@ static void test_start(const void *machine)
+++    qtest_writel(qts, RAM_GO, 1);
++     wait_for(qts, RAM_DONE, 1);
++     for (i = 0; i < cpus; i++) {
++         wait_for(qts, RAM_ID(i), 8 + i);
++@@ -105,7 +118,7 @@ static void test_start(const void *machine)
++         check_start(qts, cpus);
++         /* and once more after a reset */
++         qtest_qmp_assert_success(qts, "{ 'execute': 'stop' }");
++-        for (i = 0; i < 6; i++) {
+++        for (i = 0; i < 8; i++) {
++             qtest_writel(qts, RAM_ID(i), 0);
++         }
++         qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
++@@ -116,6 +129,158 @@ static void test_start(const void *machine)
 +     unlink(prom);
 + }
 + 
+++static void check_running(QTestState *qts, unsigned int cpus)
+++{
+++    unsigned int i;
+++
+++    for (i = 0; i < cpus; i++) {
+++        uint32_t count = qtest_readl(qts, RAM_COUNT(i));
+++        gint64 end = g_get_monotonic_time() + 30 * G_TIME_SPAN_SECOND;
+++
+++        while (qtest_readl(qts, RAM_COUNT(i)) == count) {
+++            g_assert_cmpint(g_get_monotonic_time(), <, end);
+++            g_usleep(1000);
+++        }
+++    }
+++}
+++
 ++/*
-++ * The second CPU counts. The first one stops it in the arbiter, the machine is
-++ * saved and loaded in a new QEMU, and there the first one lets it go again: it
-++ * has to count on.
+++ * A load takes over which CPUs the arbiter has stopped, here all but the
+++ * first, and that they don't wait for the PROM any more as after a reset.
 ++ */
 ++static void test_migrate(const void *machine)
+++{
+++    g_autofree char *prom = write_prom();
+++    g_autofree char *args = g_strdup_printf("-machine %s -smp 4 -accel tcg "
+++                                            "-bios %s",
+++                                            (const char *)machine, prom);
+++    g_autofree char *state = NULL;
+++    g_autofree char *uri = NULL;
+++    QTestState *from = qtest_init(args), *to;
+++    bool done = false;
+++    int fd;
+++
+++    fd = g_file_open_tmp("sun4m-smp-state-XXXXXX", &state, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    uri = g_strdup_printf("file:%s", state);
+++
+++    wait_for(from, RAM_STOPPED, 1);
+++    qtest_qmp_assert_success(from, "{ 'execute': 'migrate',"
+++                             " 'arguments': { 'uri': %s } }", uri);
+++    while (!done) {
+++        QDict *rsp = qtest_qmp_assert_success_ref(from,
+++                                         "{ 'execute': 'query-migrate' }");
+++        const char *status = qdict_get_try_str(rsp, "status");
+++
+++        done = status && !strcmp(status, "completed");
+++        g_assert_false(status && !strcmp(status, "failed"));
+++        qobject_unref(rsp);
+++        g_usleep(10000);
+++    }
+++    qtest_quit(from);
+++
+++    to = qtest_initf("%s -incoming defer", args);
+++    qtest_qmp_assert_success(to, "{ 'execute': 'migrate-incoming',"
+++                             " 'arguments': { 'uri': %s } }", uri);
+++    qtest_qmp_eventwait(to, "RESUME");
+++    check_start(to, 4);
+++    check_running(to, 4);
+++    qtest_quit(to);
+++    unlink(state);
+++    unlink(prom);
+++}
+++
+++/*
+++ * The same for a CPU that had been let go before: the second one counts, the
+++ * first stops it again, and after the load it has to count on.
+++ */
+++static void test_migrate_again(const void *machine)
 ++{
 ++    static const uint32_t code[] = {
 ++        0x31000004,             /*      sethi %hi(0x1000), %i0 */
@@ -140558,82 +140659,90 @@ index 0000000..2061371
 ++        0x88102001,             /*      mov   1, %g4 */
 ++        0xc8a045e0,             /*      sta   %g4, [%g1] 0x2f */
 ++        0xc6a045e0,             /*      sta   %g3, [%g1] 0x2f */
-++        0xc4062020,             /* 1:   ld    [%i0 + 0x20], %g2 */
+++        0xc4062024,             /* 1:   ld    [%i0 + 0x24], %g2 */
 ++        0x80a0a000,             /*      cmp   %g2, 0 */
 ++        0x02bffffe,             /*      be    1b */
 ++        0x01000000,             /*       nop */
 ++        0xc8a045e0,             /*      sta   %g4, [%g1] 0x2f */
-++        0xc8262024,             /*      st    %g4, [%i0 + 0x24] */
-++        0xc4062028,             /* 2:   ld    [%i0 + 0x28], %g2 */
+++        0xc8262018,             /*      st    %g4, [%i0 + 0x18] */
+++        0xc406201c,             /* 2:   ld    [%i0 + 0x1c], %g2 */
 ++        0x80a0a000,             /*      cmp   %g2, 0 */
 ++        0x02bffffe,             /*      be    2b */
 ++        0x01000000,             /*       nop */
 ++        0xc6a045e0,             /*      sta   %g3, [%g1] 0x2f */
 ++        0x10800000,             /* stop: b    stop */
 ++        0x01000000,             /*       nop */
-++        0xc4062020,             /* count: ld  [%i0 + 0x20], %g2 */
+++        0xc4062024,             /* count: ld  [%i0 + 0x24], %g2 */
 ++        0x8400a001,             /*      add   %g2, 1, %g2 */
-++        0xc4262020,             /*      st    %g2, [%i0 + 0x20] */
+++        0xc4262024,             /*      st    %g2, [%i0 + 0x24] */
 ++        0x10bffffd,             /*      b     count */
 ++        0x01000000,             /*       nop */
 ++    };
-++    g_autofree char *prom = write_code(code, ARRAY_SIZE(code));
-++    g_autofree char *args = g_strdup_printf("-machine %s -smp 2 -accel tcg "
-++                                            "-bios %s",
-++                                            (const char *)machine, prom);
-++    g_autofree char *path = NULL, *uri = NULL;
-++    QTestState *qts = qtest_init(args);
-++    uint32_t count;
-++    int fd, i;
+++    uint32_t be[ARRAY_SIZE(code)], count;
+++    g_autofree char *prom = NULL, *state = NULL, *args = NULL, *uri = NULL;
+++    QTestState *qts;
+++    bool done = false;
+++    int fd;
 ++
-++    wait_for(qts, RAM_STOPPED, 1);
-++    g_usleep(20000);
-++    count = qtest_readl(qts, RAM_COUNT);
-++    g_usleep(20000);
-++    g_assert_cmpuint(qtest_readl(qts, RAM_COUNT), ==, count);
-++
-++    fd = g_file_open_tmp("sun4m-smp-prom-state-XXXXXX", &path, NULL);
+++    for (int i = 0; i < ARRAY_SIZE(code); i++) {
+++        be[i] = cpu_to_be32(code[i]);
+++    }
+++    fd = g_file_open_tmp("sun4m-smp-prom-XXXXXX", &prom, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
+++    close(fd);
+++    fd = g_file_open_tmp("sun4m-smp-state-XXXXXX", &state, NULL);
 ++    g_assert_cmpint(fd, >=, 0);
 ++    close(fd);
-++    uri = g_strconcat("file:", path, NULL);
-++    qtest_qmp_assert_success(qts, "{ 'execute': 'migrate', 'arguments': "
-++                             "{ 'uri': %s } }", uri);
-++    for (i = 0; ; i++) {
-++        QDict *rsp = qtest_qmp_assert_success_ref(qts,
-++            "{ 'execute': 'query-migrate' }");
-++        bool done = g_str_equal(qdict_get_try_str(rsp, "status") ?: "",
-++                                "completed");
+++    uri = g_strdup_printf("file:%s", state);
+++    args = g_strdup_printf("-machine %s -smp 2 -accel tcg -bios %s",
+++                           (const char *)machine, prom);
 ++
+++    qts = qtest_init(args);
+++    wait_for(qts, RAM_STOPPED, 1);
+++    g_usleep(20000);
+++    count = qtest_readl(qts, RAM_COUNT(1));
+++    g_usleep(20000);
+++    g_assert_cmpuint(qtest_readl(qts, RAM_COUNT(1)), ==, count);
+++    qtest_qmp_assert_success(qts, "{ 'execute': 'migrate',"
+++                             " 'arguments': { 'uri': %s } }", uri);
+++    while (!done) {
+++        QDict *rsp = qtest_qmp_assert_success_ref(qts,
+++                                         "{ 'execute': 'query-migrate' }");
+++        const char *status = qdict_get_try_str(rsp, "status");
+++
+++        done = status && !strcmp(status, "completed");
+++        g_assert_false(status && !strcmp(status, "failed"));
 ++        qobject_unref(rsp);
-++        if (done) {
-++            break;
-++        }
-++        g_assert_cmpint(i, <, 3000);
 ++        g_usleep(10000);
 ++    }
 ++    qtest_quit(qts);
 ++
 ++    qts = qtest_initf("%s -incoming %s", args, uri);
 ++    wait_for(qts, RAM_STOPPED, 1);
-++    g_assert_cmpuint(qtest_readl(qts, RAM_COUNT), ==, count);
+++    g_assert_cmpuint(qtest_readl(qts, RAM_COUNT(1)), ==, count);
 ++    qtest_writel(qts, RAM_GO, 1);
-++    for (i = 0; i < 1000 && qtest_readl(qts, RAM_COUNT) == count; i++) {
+++    for (int i = 0; i < 1000 && qtest_readl(qts, RAM_COUNT(1)) == count; i++) {
 ++        g_usleep(10000);
 ++    }
-++    g_assert_cmpuint(qtest_readl(qts, RAM_COUNT), !=, count);
+++    g_assert_cmpuint(qtest_readl(qts, RAM_COUNT(1)), !=, count);
 ++    qtest_quit(qts);
-++    unlink(path);
+++    unlink(state);
 ++    unlink(prom);
 ++}
 ++
 + static void test_mxcc(const void *machine)
 + {
 +     QTestState *qts = qtest_initf("-machine %s -smp 3", (const char *)machine);
-+@@ -137,5 +235,6 @@ int main(int argc, char **argv)
++@@ -136,6 +301,10 @@ int main(int argc, char **argv)
++     g_test_init(&argc, &argv, NULL);
 +     qtest_add_data_func("/sun4m-smp-prom/SS-10/start", "SS-10", test_start);
 +     qtest_add_data_func("/sun4m-smp-prom/SS-20/start", "SS-20", test_start);
+++    qtest_add_data_func("/sun4m-smp-prom/SS-20/migrate", "SS-20",
+++                        test_migrate);
+++    qtest_add_data_func("/sun4m-smp-prom/SS-20/migrate-again", "SS-20",
+++                        test_migrate_again);
 +     qtest_add_data_func("/sun4m-smp-prom/SS-20/mxcc", "SS-20", test_mxcc);
-++    qtest_add_data_func("/sun4m-smp-prom/SS-20/migrate", "SS-20", test_migrate);
 +     return g_test_run();
 + }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides

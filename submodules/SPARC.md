@@ -478,8 +478,8 @@ maintains the patches.
 | `0574-tests-qtest-test-the-idle-halt-of-two-CPUs-on-the-Ul` | `ultra2-test`, 3 cases: the halt and the wake-up in Solaris 9's and 10's loop, and `idle-halt=off` | [LEMU `bb97bd8a`](https://github.com/tenox7/lemu/commit/bb97bd8a0eb77b9d06ee19a64a32681392043399) ([#176](https://github.com/tenox7/lemu/pull/176)) | not in QEMU (LEMU origin, never proposed there) |
 | `0575-hw-sparc-start-all-the-CPUs-with-Sun-s-SS-20-PROM` | SS-10 and SS-20 with `-smp`: Sun's PROM starts and lists all the CPUs ("The idle halt of two CPUs, and more CPUs") | [LEMU `a4c15636`](https://github.com/tenox7/lemu/commit/a4c156362f7b9c66b27fe23fe760e006f5ff281b) ([#178](https://github.com/tenox7/lemu/pull/178)) | not in QEMU (LEMU origin, never proposed there) |
 | `0576-tests-qtest-test-the-start-of-several-CPUs-with-a-Su` | qtest `sun4m-smp-prom-test` | [LEMU `a4c15636`](https://github.com/tenox7/lemu/commit/a4c156362f7b9c66b27fe23fe760e006f5ff281b) ([#178](https://github.com/tenox7/lemu/pull/178)) | not in QEMU (LEMU origin, never proposed there) |
-| `0577-hw-sparc-sun4m-wake-the-other-CPUs-of-a-loaded-state` | A snapshot or a migration under Sun's PROM left all CPUs but the first stopped for good once they had halted | ours | not in QEMU: it fixes LEMU's code |
-| `0578-tests-qtest-test-a-saved-state-with-a-CPU-that-the-a` | `sun4m-smp-prom-test` case `migrate` for 0577 | ours | not in QEMU |
+| `0577-target-sparc-save-which-CPUs-the-MBus-arbiter-has-st` | A snapshot or a migration under Sun's PROM left all CPUs but the first stopped for good once they had halted: the state now says which ones the arbiter has stopped | [LEMU `0f34a565`](https://github.com/tenox7/lemu/commit/0f34a5653c3275978f8e5b79d26eaa4d2b966b2c) | not in QEMU (LEMU origin, never proposed there) |
+| `0578-tests-qtest-test-a-saved-state-with-CPUs-that-the-ar` | `sun4m-smp-prom-test` cases `migrate` (LEMU's) and `migrate-again` (ours) for 0577 | [LEMU `0f34a565`](https://github.com/tenox7/lemu/commit/0f34a5653c3275978f8e5b79d26eaa4d2b966b2c), `migrate-again` ours | not in QEMU (LEMU origin, never proposed there) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -10971,10 +10971,13 @@ registers. The PROM doesn't wait for the other CPUs, it counts on being slow. So
 back until those have had some time on the host. It does the same when a kernel calls the PROM to start or wake a CPU. Nothing
 changes with OpenBIOS.
 
-**Ours, `wsh/0577`.** Loading a state resets the machine first, and the reset keeps CPUs 1 to 3 off the bus until the PROM lets them
-go. In a loaded state that never happened, so a CPU that had halted in Solaris's idle loop stayed halted. LEMU has the same fault.
+**Loading a state (`wsh/0577`).** Loading a state resets the machine first, and the reset keeps CPUs 1 to 3 off the bus until the PROM
+lets them go. In a loaded state that never happened, so a CPU that had halted in Solaris's idle loop stayed halted. LEMU fixed it on
+the same day in `0f34a5653c`: each CPU's state now says whether the arbiter has stopped it. Our own fix, which had this number in #934,
+made the arbiter say so after the load. It is gone, and LEMU's is here in its place. Our test case for it passes on LEMU's fix, 3 runs of
+3, and stays as `migrate-again`. A state with a stopped CPU (only while the PROM runs) does not load in an older build.
 
-**What replaced ours:** nothing of ours was dropped. LEMU's `solaris_idle_mp.c` is our 0023, moved. What is ours and stays: the idle
+**What replaced ours:** our first `wsh/0577` (above). LEMU's `solaris_idle_mp.c` is our 0023, moved. What is ours and stays: the idle
 loops of Solaris 2.5.1 and Linux 2.4 and 2.6 with one CPU, `mxcc-stream-rdy`, `env->upa_mp`, and `%pil` writes that look for an
 interrupt only when needed (0443); the wake-up comes before that.
 
@@ -11001,7 +11004,9 @@ The SS-20 PROM started six times with 4 CPUs on a busy host found all 4 each tim
 - Two CPUs, back to wsh22: refused (`VM subsection 'cpu/solaris_idle_mp' in 'cpu' does not exist`) while a CPU is halted in the idle
   loop, so nearly always in an idle guest. Under load it loaded.
 - Two CPUs on the SS-20, this to this: 2 snapshots and 2 live migrations, both CPUs on-line and idle at 5% after each. Without `0577`
-  the guest gave no answer on its console within 120 s of the first snapshot.
+  the guest gave no answer on its console within 120 s of the first snapshot. Measured with our first `0577`, and again with LEMU's:
+  2 snapshots (one under load) and 2 live migrations, the first from a build with our `0577`, and a snapshot back to that one: both CPUs on-line,
+  idle at 3.4 to 4.8%.
 - Not solved, as LEMU says too: a state saved while one CPU waits for another in the PROM may not resume.
 
 **In PVE** two CPUs on the Ultra 2 need no change. qemu-server still takes one CPU only with `ss20_v2.25_rom` and `ss10_v2.25_rom`
