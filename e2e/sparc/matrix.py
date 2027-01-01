@@ -1330,6 +1330,23 @@ MATRICES["lemu-ultra2-smp"] = [
      {**LEMU_ULTRA2_SMP, "SMP": n, "CPU_BELOW": below, "SOAK": soak})
     for n, below, soak in (("1", "20", "0"), ("2", "30", "180"))
 ]
+# The Creator3D on sun4u on a LEMU branch (suite sun4u-ffb, for branches that change hw/display/sun_ffb.c or bring
+# `-M sun4u -vga ffb`, tenox7/lemu#185 first), under the ref's OpenBoot 3.31 and its own FCode (QEMU,ffb.bin): LEMU's
+# OpenBIOS lacks our patch 0054, which finds the card. One boot per guest, each with Sun's own driver from its CD:
+# Solaris 10 with the X checks that need a compiler, Solaris 9 with Sun OpenGL 1.2.2 (ogl_install_check counts its
+# frames), and Solaris 7, whose Xsun hung when the retrace interrupt came with another number than the driver had
+# written (pve-qemu wsh/0538, LEMU since tenox7/lemu#159). TIMEOUT: the login prompt came after 40-300 s. On a ref
+# without the card on sun4u QEMU doesn't start.
+LEMU_FFB = {**LEMU_PW, **OBP_FAIL, **OBP, "TIMEOUT": "900", "X_WAIT": "20"}
+MATRICES["lemu-sun4u-ffb"] = [
+    ("sol10-ffb-x", "solaris-ffb-x.py", "install-sol10-sun4u.raw", SOL10_DVD,
+     {**LEMU_FFB, "GUEST": "solaris10", "PRODUCT": SOL10_FFB["PRODUCT"], "PKGS": SOL10_FFB["PKGS"],
+      "X": "cde", "XTESTS": "poly move"}),
+    ("sol9-ffb-opengl", "solaris-ffb-gl.py", "install-sol9-sun4u.raw", SOL9_DVD,
+     {**LEMU_FFB, "X": "cde", "OIC_SECONDS": "40", "OIC_FPS_ABOVE": "5", "OIC_BUFFERS": "hardware"}),
+    ("sol7-ffb-x", "solaris-ffb-x.py", "install-sol7-sun4u.raw", SOL7_CD,
+     {**LEMU_FFB, "PRODUCT": "Solaris_2.7/Product", "PKGS": "SUNWffb.u SUNWffbx.u SUNWffbcf SUNWffbw"}),
+]
 # What a suite shown per guest expects of LEMU master, added to the text above its table
 LEMU_EXPECT = {
     "idle-old": ("Expected on a ref without wsh-pve's pve-qemu `wsh/0273` (Solaris 2.2 Generic, SS-10) and "
@@ -1340,6 +1357,18 @@ LEMU_EXPECT = {
                  "The cases with the halt off pass on every ref."),
 }
 LEMU_PER_CASE = {
+    "sun4u-ffb": ("The Creator3D on sun4u (`-M sun4u -vga ffb`, 1152x900, 1024 MB, serial console) under the ref's own "
+                  "OpenBoot `ultra5-obp-3.31.bin` and FCode `QEMU,ffb.bin`. In each guest Sun's `ffb` driver is added "
+                  "from its CD and attaches, and Xsun starts on the card. `sol10-ffb-x`: X clients by pixels; 314 "
+                  "polygons at depths 8 and 24, each drawn by the card and by the X server in software, none may "
+                  "differ; the CDE desktop; a 24-bit window moved over it, at most 2 of about 200 pictures with "
+                  "wrong colours. `sol9-ffb-opengl`: Sun OpenGL 1.2.2's `ogl_install_check`, whose frame count is in "
+                  "the Notes (more than 5 a second; about 1 without the retrace interrupt), drawn by the card's "
+                  "triangles with its Z and double buffers; the CDE desktop. `sol7-ffb-x`: X clients by pixels. "
+                  "Known and not a failure: zero-width lines differ from the X server's own in 46 of 314 cases "
+                  "on wsh-pve's model. Expected on a ref without `-vga ffb` on sun4u, LEMU master among them: QEMU "
+                  "doesn't start (`unknown vga type: ffb`), so every case fails at once. That shows that the card is "
+                  "new there, not that a fault is fixed."),
     "ultra2-smp": ("Solaris 9 on the Ultra 2 (`-M ultra2`, 1024 MB, serial console) under the ref's own OpenBoot "
                    "`ultra2-obp-3.25.bin`, with one and two CPUs. Each case: `psrinfo` lists the CPUs; QEMU's host CPU "
                    "over 60 s of an idle guest (Notes, in % of one core; the limit is 20% with one CPU and 30% with "

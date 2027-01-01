@@ -17,6 +17,7 @@ SL = importlib.import_module("sparc64-save-load")
 VDS = importlib.import_module("sun4v-vds-stress")
 CPUS = importlib.import_module("sun-prom-cpus")
 SMP = importlib.import_module("sparc64-smp")
+FFBX = importlib.import_module("solaris-ffb-x")
 SUM, OTHER = "3f6d52a10effdecc43f280ec96b789f3", "0" * 32
 SUM8 = [f"{n:032x}" for n in range(8)]
 # What QEMU printed at the load without pve-qemu wsh/0419 (the patch's message)
@@ -227,6 +228,77 @@ class IdleLimit(unittest.TestCase):
         self.go(200.4, "")
         with self.assertRaisesRegex(AssertionError, r"^idle host CPU use 200.4% of a core, expected below 30%; the rest passed"):
             self.go(200.4, "30")
+
+
+class Creator3D(unittest.TestCase):
+    """solaris-ffb-x.py's XTESTS: what fails them, and that the rest of the run comes first."""
+    STILL, WRONG = (10, 20, 30), (200, 0, 0)
+
+    def polygons(self, differ):
+        def shell(_m, command, _timeout=0):
+            what, n = command.split()[1:3]
+            return "".join(f"XCHECK {what} depth {d}: {int(n) + 14} shapes, {k} differ ({k} pixels)\n"
+                           for d, k in zip((8, 24), differ[what])), 1.0
+        m = mock.Mock(metrics={})
+        with mock.patch.object(FFBX, "shell", shell):
+            return FFBX.polygons(m), m.metrics
+
+    def test_polygons(self):
+        faults, metrics = self.polygons({"poly": (0, 0), "lines": (46, 46)})
+        self.assertEqual(faults, [])
+        self.assertEqual(metrics, {"poly_differ_8": 0, "poly_differ_24": 0, "lines_differ_8": 46, "lines_differ_24": 46})
+        faults, _ = self.polygons({"poly": (0, 146), "lines": (0, 0)})
+        self.assertEqual(faults, ["146 of 314 polygons differ at depth 24"])
+
+    def moving(self, wrong, pictures=20):
+        """A screen of two pixels: one counts the screendumps, the other is wrong in `wrong` of them."""
+        count = 0
+
+        def dump(_name, filename):
+            nonlocal count
+            frame = os.path.basename(filename)[:4].isdigit()
+            pixels = bytes((10, 20, 30)) + (bytes(self.WRONG) if frame and count < wrong else bytes(self.STILL))
+            count += frame
+            with open(filename, "wb") as f:
+                f.write(b"P6\n%d 1\n255\n" % (2 + count % pictures) + pixels + bytes(self.STILL) * (count % pictures))
+        with tempfile.TemporaryDirectory() as out:
+            m = mock.Mock(metrics={}, out=out)
+            m.qmp.cmd.side_effect = dump
+            with mock.patch.multiple(FFBX, MOVE_S=1, shell=lambda *_: ("XCHECK moved 26 times\n", 1.0)), \
+                    mock.patch.object(FFBX.time, "sleep"):
+                return FFBX.moving(m, FFBX.DEFAULTS), m.metrics, os.listdir(out)
+
+    def test_moving(self):
+        faults, metrics, left = self.moving(0)
+        self.assertEqual((faults, metrics["move_bad"], left), ([], 0, []))
+        self.assertEqual(self.moving(2)[0], [])
+        faults, metrics, left = self.moving(3)
+        self.assertEqual(faults, [f"wrong colours in 3 of {metrics['move_frames']} pictures of a moved window"])
+        self.assertEqual(left, ["move-wrong-colours.ppm"])
+        self.assertEqual(self.moving(0, pictures=1)[0], ["the moved window gave only 1 different pictures"])
+
+    def test_faults_last(self):
+        did = []
+        names = ("login", "add_packages", "attach", "build_xcheck", "start_x", "x_clients", "check_pixels", "cde", "shell",
+                 "power_off")
+        stubs = {n: mock.Mock(side_effect=lambda *_, n=n: did.append(n)) for n in names}
+        with mock.patch.multiple(FFBX, polygons=lambda *_: ["1 polygon"], moving=lambda *_: [], **stubs):
+            with self.assertRaisesRegex(AssertionError, "^1 polygon; the rest passed$"):
+                FFBX.run(mock.Mock(), {**FFBX.DEFAULTS, "X": "cde", "XTESTS": "poly move"})
+            self.assertEqual(did[-3:], ["cde", "shell", "power_off"])
+            for x, tests in (("x", "move"), ("", "poly"), ("cde", "lines")):
+                with self.assertRaises(ValueError):
+                    FFBX.run(mock.Mock(), {**FFBX.DEFAULTS, "X": x, "XTESTS": tests})
+            FFBX.run(mock.Mock(), {**FFBX.DEFAULTS, "X": "x"})  # without XTESTS nothing is compiled
+            self.assertEqual(did.count("build_xcheck"), 1)
+
+    def test_old_driver_name(self):
+        """modinfo names Solaris 7's driver after its source file."""
+        said = {"modinfo": " 93 102a5eb0   3723  54   1  ffb (ffb.c 6.42 Aug 11 1998 11:20:45)\n",
+                "prtconf": "    SUNW,ffb, instance #0 (driver name: ffb)\n",
+                "ls": "lrwxrwxrwx 1 root other 32 ffb0 -> ../../devices/SUNW,ffb@1e,0:ffb0\n"}
+        with mock.patch.object(FFBX, "shell", lambda _m, c, *_: (said.get(c.split()[0], ""), 1.0)):
+            FFBX.attach(mock.Mock())
 
 
 if __name__ == "__main__":

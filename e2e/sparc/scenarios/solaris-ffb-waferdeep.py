@@ -140,7 +140,7 @@ def mount_cd(m, v):
 
 def install(m, v):
     if v["WD_BIN"] == "guest":
-        cc = ffbgl.probe_compiler(m, v)
+        cc = ffbx.probe_compiler(m, v)
         t0 = time.time()
         ffbx.check(m, f"CC={cc} sh /wd/build.sh /tmp/waferdeep && echo compiled", r"^compiled$",
                    "build Wafer Deep in the guest", 1200)

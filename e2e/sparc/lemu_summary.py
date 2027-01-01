@@ -15,9 +15,9 @@ first line of a failed case's status goes into the table, as in matrix.py's. A p
 first login was refused and retried (`login_retried` in its metrics, scenarios/_login.py) is named in
 the notes. The suites in matrix.LEMU_PER_CASE (sun4m-sound, sun4m-stopa, openboot-disks,
 openboot-features, sun4m-escc-pace, sun4u-linktoggle, sun4m-record, sun4m-dbri, ss10-bpp, plan9, sun-mouse,
-linux-cd, sun4u-sound, sun4u-simba-sab, sun4v-vds, sun4m-smp, ultra2-smp: cases that aren't one guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
+linux-cd, sun4u-sound, sun4u-simba-sab, sun4v-vds, sun4m-smp, ultra2-smp, sun4u-ffb: cases that aren't one guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
 for a passed play the seconds its command took (and the rate a longer one kept, `sound_rate_pct`); for
-a passed ultra2-smp case the idle host CPU use.
+a passed ultra2-smp case the idle host CPU use, for a sun4u-ffb case what it counted (ffb_note).
 
 `report`: the whole summary: a warning first when the fork's master isn't tenox7/lemu's (the
 versions.txt lines "fork master", "upstream master", "fork vs upstream"), the firmware caveat, the lab
@@ -160,6 +160,20 @@ def lab_rows(suite, label, runs):
     return rows
 
 
+def ffb_note(metrics):
+    """What a sun4u-ffb case counted: the OpenGL frames, the shapes and the pictures that differ."""
+    note = []
+    if "oic_fps" in metrics:
+        note.append(f"OpenGL: {metrics['oic_frames']} frames in {metrics['oic_seconds']} s ({metrics['oic_fps']} a second)")
+    for what, name in (("poly", "polygons"), ("lines", "lines (known)")):
+        counts = [str(metrics[k]) for k in (f"{what}_differ_8", f"{what}_differ_24") if k in metrics]
+        if counts:
+            note.append(f"{name} that differ: {' and '.join(counts)}")
+    if "move_frames" in metrics:
+        note.append(f"window moved: {metrics['move_bad']} of {metrics['move_frames']} pictures wrong")
+    return "; ".join(note)
+
+
 def case_rows(suite, label, runs):
     """A row per case of a LEMU_PER_CASE suite: pass, FAIL (and the first status line) or - (didn't run)."""
     rows = []
@@ -176,6 +190,8 @@ def case_rows(suite, label, runs):
                 note += f", rate {pct}%"
             if suite == "ultra2-smp" and "cpu_pct" in metrics:  # the number that suite is for
                 note = f"idle {metrics['cpu_pct']}% of a core"
+            if suite == "sun4u-ffb":
+                note = ffb_note(metrics)
         else:
             result, note = "**FAIL**", first_line(res.get("status"))
         rows.append((name, f"| {name} | `{label}` | {result} | {note} |"))

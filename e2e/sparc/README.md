@@ -92,8 +92,8 @@ run. `tests/test_login.py` checks this on a scripted console.
 | `fb-bell.py` | BEL on the cg3 console (keyboard and framebuffer): `7 emit` at the OpenBIOS prompt, then `GUEST` (`solaris`/`sunos4`: `boot disk:a -s`; `netbsd`: a root login) echoes a BEL in its shell, then three; the screenshots show whether the screen inverted and came back, OCR whether the shell answered. `EXPECT=hang` shows the hang of firmware without openbios 0026 (with `info registers`, `$tbr` and the firmware's tick count, `TICKS_SYM`); `LOOP=1` times the firmware's wait loop. Not in a matrix | ~2 min |
 | `solaris-packages.py` | adds `PKGS` from the install CD's `PRODUCT` directory to an installed Solaris (`pkgadd -n` with an admin file, each package's own BASEDIR), checks each with `pkginfo -q`, shuts down; `lab.py install --packages` | ~3 min for two small packages |
 | `solaris-framebuffer.py` | `STEP=prepare`: a temporary root login on ttya and `/reconfigure` on an installed Solaris (on ttya); `STEP=boot` (`VGA`/`CONSOLE=fb`): the reconfigure boot on the framebuffer, `/dev/fb` checked (linked by hand when missing), dtlogin on the screen, the temporary login removed; `lab.py install --vga` | ~2 min each |
-| `solaris-ffb-x.py` | Solaris 9 on sun4u under OpenBoot (or OpenBIOS with patch 0054, `BIOS=openbios-sparc64` and `MACHINE=sun4u,sun-keyboard=on`) with `VGA=ffb` and the console on ttya: adds the FFB packages (SUNWffb.u, SUNWffbx.u, SUNWffbcf, SUNWffbw) from the Solaris 9 DVD, attaches the `ffb` driver (`devfsadm -i ffb`; `modinfo`, `prtconf -D`, `/dev/fbs/ffb0`), starts Xsun on `/dev/fbs/ffb0` with `xsetroot`, `xlogo` and an `xterm` and checks the screen (the root window's colour, xlogo's black and white, the xterm's text by OCR), with `X=cde` then a CDE session (the front panel). `FFB_RES` (any scenario of `_sparc64.py` with `VGA=ffb`) starts the card in another of its video modes (`1920x1200x75`, or `max` for that one as in qemu-server's `res=`; pve-qemu `wsh/0351`) and the checks take that size; `FFBCONFIG` runs `ffbconfig` with those arguments after the driver attached (`ffbconfig -prconf` is logged either way), `X_SIZE` the size X then has; matrix cases `sol9-obp-ffb-x`, `sol9-obp-ffb-x-max` and `sol9-openbios-ffb-x` | ~8 min |
-| `solaris-ffb-gl.py` | Sun OpenGL on the Creator3D: as `solaris-ffb-x.py` (Solaris 9, OpenBoot, `VGA=ffb`), with Sun OpenGL 1.2.2 for Solaris added from the DVD (`GL_PKGS` from `SW_Supp_CD/OpenGL_1.2.2/Product`: libraries, the GLX server extension, the Creator pipeline SUNWffbgl), then Xsun and `ogl_install_check`: its report (a direct context, OpenGL rendering, double buffering, the 28-bit depth buffer) and its window by pixels (the shaded torus), with its frame rate in `result.json` (`oic_fps`); `DEMOS` (a directory with `Glaze/glaze_notexture`, as on the Ultra Pack CD's `OGLDemos`) also runs glaze on a CD of its own; matrix case `sol9-obp-ffb-gl` | ~10 min |
+| `solaris-ffb-x.py` | Solaris 9 on sun4u under OpenBoot (or OpenBIOS with patch 0054, `BIOS=openbios-sparc64` and `MACHINE=sun4u,sun-keyboard=on`) with `VGA=ffb` and the console on ttya: adds the FFB packages (SUNWffb.u, SUNWffbx.u, SUNWffbcf, SUNWffbw) from the Solaris 9 DVD, attaches the `ffb` driver (`devfsadm -i ffb`; `modinfo`, `prtconf -D`, `/dev/fbs/ffb0`), starts Xsun on `/dev/fbs/ffb0` with `xsetroot`, `xlogo` and an `xterm` and checks the screen (the root window's colour, xlogo's black and white, the xterm's text by OCR), with `X=cde` then a CDE session (the front panel). `FFB_RES` (any scenario of `_sparc64.py` with `VGA=ffb`) starts the card in another of its video modes (`1920x1200x75`, or `max` for that one as in qemu-server's `res=`; pve-qemu `wsh/0351`) and the checks take that size; `FFBCONFIG` runs `ffbconfig` with those arguments after the driver attached (`ffbconfig -prconf` is logged either way), `X_SIZE` the size X then has; `XTESTS="poly move"` also compares 314 polygons drawn by the card with the X server's own (`ffb/xcheck.c`, compiled in the guest, so Solaris 10) and looks for wrong colours while a 24-bit window moves over CDE; Solaris 7 works too (`drvconfig` instead of `devfsadm`); matrix cases `sol9-obp-ffb-x`, `sol9-obp-ffb-x-max` and `sol9-openbios-ffb-x` | ~8 min |
+| `solaris-ffb-gl.py` | Sun OpenGL on the Creator3D: as `solaris-ffb-x.py` (Solaris 9, OpenBoot, `VGA=ffb`), with Sun OpenGL 1.2.2 for Solaris added from the DVD (`GL_PKGS` from `SW_Supp_CD/OpenGL_1.2.2/Product`: libraries, the GLX server extension, the Creator pipeline SUNWffbgl), then Xsun and `ogl_install_check`: its report (a direct context, OpenGL rendering, double buffering, the 28-bit depth buffer) and its window by pixels (the shaded torus), with its frame count and rate in `result.json` (`oic_frames`, `oic_fps`; `OIC_FPS_ABOVE` fails a slower one); `DEMOS` (a directory with `Glaze/glaze_notexture`, as on the Ultra Pack CD's `OGLDemos`) also runs glaze on a CD of its own; matrix case `sol9-obp-ffb-gl` | ~10 min |
 | `solaris-ffb-gl.py` on Solaris 10 | The SPARC 1/13 DVD provides the FFB driver and Xsun module, and `SUNWglrt` provides Sun OpenGL 1.5, its Creator pipeline and `ogl_install_check`. The `sol10-obp-ffb-gl` case in `openboot-features` uses `install-sol10-sun4u.raw` and checks CDE after the GL clients. See [Solaris 10 FFB below](#solaris-10-ffb) for a single run and the optional stencil and gears probes. | |
 | `solaris-tcx-packages.py` | adds the TCX packages (SUNWtcx.m, SUNWtcxow, SUNWtcxu) to an installed Solaris from its CD and touches `/reconfigure`; `TTYA_LOGIN=1` also gives root a login on ttya while the console is on the framebuffer | ~3-4 min |
 | `solaris-cd-swap.py` | a diagnostic, in no matrix: swaps the CD of a running Solaris guest with the QMP commands and block nodes PVE uses (`STEPS` is the script, `CD_A`, `CD_B`... the ISOs) and records what the guest mounts and answers, the drive's tray and lock, and the QMP events in `swap.jsonl`. It doesn't check the guest's answer, so `passed` only means the steps ran; commands that didn't return in time are in `result.json` (`metrics`, `hung`) as slow, lost login, blocked, no telnet or unclear, and for the last three it collects evidence through new telnet logins before it touches anything (blocked, slow, no output and a lost login were checked on 2.5.1, 2.6 and 7; no telnet and unclear weren't). `alive` checks `vold` by PID. Lab 2026-12-01 (wsh39, OpenBIOS, 24 runs each): after one `eject cdrom` and a new CD, it was mounted in 2 runs on 2.6, 1 on 2.5.1 and 3 on 7. With an unpublished lab test build that delays the eject's status on 2.6 (2026-12-02, 12 runs per delay), `eject` still hung in some runs at 10, 20, 100 and 200 ms, so no delay in 5-200 ms was enough in every run; ROADMAP.md, "Known and not fixed", has the rest | ~2-4 min |
@@ -252,6 +252,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `lemu-sun4u-sound`, `lemu-sun4u-simba-sab`, `lemu-sun4v-vds` | A LEMU branch's build: NetBSD 11.1, Solaris 10 and Debian 7 play and record on the Ultra 5/10's CS4231 under OpenBoot; NetBSD 11.1 on `sun4u` saved and loaded, and lines pasted into its ddb; Solaris 10 on `sun4v-ldom` reading its disk's label under load; see "LEMU branches" | ~23 min, ~5 min, ~12 min |
 | `lemu-sun4m-smp` | A LEMU branch's build: Solaris 2.6 with 1, 2 and 4 CPUs under Sun's SS-20 PROM and with 2 under the SS-10's (`smp-soak.py`), and the SS-20 PROM started 6 times with 4 CPUs on a busy host (`sun-prom-cpus.py`); see "LEMU branches" | ~21 min (estimated), ~5 min on LEMU master |
 | `lemu-ultra2-smp` | A LEMU branch's build: Solaris 9 on the Ultra 2 with one and two CPUs (`sparc64-smp.py`): idle host CPU below 20% and 30% of a core, two jobs at once and, with two CPUs, 3 minutes of load; see "LEMU branches" | ~14 min |
+| `lemu-sun4u-ffb` | A LEMU branch's build: the Creator3D on `sun4u` under OpenBoot with Sun's own drivers: X, polygons, CDE and a moved window on Solaris 10, Sun OpenGL and CDE on Solaris 9, X on Solaris 7; see "LEMU branches" | ~25 min (estimated), ~1 min on LEMU master |
 | `openboot` (= `openboot-disks` + `openboot-features`, which can run side by side), `openboot-known` | Sun's OpenBoot 3.31 on `sun4u` (`BIOS=ultra5-obp-3.31.bin`, needs a package with the image and pve-qemu `wsh/0254`): the install targets' stored disks (Solaris 7-10, Debian 7, FreeBSD 12.4) to login under OpenBoot and, for the times, under OpenBIOS with the same 1024 MB; Solaris 9 with 256, 512 and 768 MB (`Memory size`) and its network over the board's sunhme (`hme1`, a ping) and over a second one on `pciB` (`hme2`, its own MAC address, a ping; pve-qemu `wsh/0470`-`0471`; under OpenBIOS too, `hme1`, patch 0057 and `wsh/0522`); the Solaris 7 and Debian 12 CDs with `-boot d` on ttya and NetBSD 11.1's on the Rage Pro and the Creator3D (also at its largest mode, 1920x1200); Solaris 9's `ffb` driver and X (Xsun, CDE) on the Creator3D, its packages from the Solaris 9 DVD (`sol9-obp-ffb-x`, and at 1920x1200 `sol9-obp-ffb-x-max`); FreeBSD 12.4 with no NIC (the board's hme, pve-qemu `wsh/0267`); NetBSD 11.1 and OpenBSD 8.0 on ttya from their disks and CDs, lines pasted into NetBSD's ddb (`wsh/0468`), and OpenBSD with a ping over the board's hme (`wsh/0264`-`wsh/0267`); and `openboot-prompt.py` on ttya and on the Rage Pro with Stop-A, and a BREAK on ttya. `openboot-known` holds what fails under OpenBoot today, each until its cause is fixed (empty since the BSD fixes). Needs `--disks /mnt/os/disks` | ~25 min side by side |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
@@ -298,8 +299,8 @@ request can say how Linux, Solaris and NetBSD boot on it. It is started by hand 
   `sun4u-linktoggle` (see **sun4u-linktoggle** below), `sun4m-record`, `sun4m-dbri`, `ss10-bpp` or
   `plan9` (see **sun4m-record, sun4m-dbri, ss10-bpp and plan9** below), `idle-old`, `sun-mouse` or
   `linux-cd` (see **idle-old**, **sun-mouse** and **linux-cd** below), `sun4u-sound`, `sun4u-simba-sab` or
-  `sun4v-vds` (see the three of those names below), `sun4m-smp` or `ultra2-smp` (see **sun4m-smp** and
-  **ultra2-smp** below).
+  `sun4v-vds` (see the three of those names below), `sun4m-smp`, `ultra2-smp` or `sun4u-ffb` (see
+  **sun4m-smp**, **ultra2-smp** and **sun4u-ffb** below).
 
 **The baseline.** Every run builds and tests two refs of hwinther/lemu, each with its own `pc-bios`
 images: the branch, and the fork's `master`. The summary has a row for each next to the other, so it
@@ -326,7 +327,7 @@ The jobs:
    fails at configure). The artifact `sparc-lemu-<role>` has the two
    binaries, the ref's own `pc-bios` images `openbios-sparc32`, `openbios-sparc64`, `QEMU,tcx.bin`
    and `QEMU,cgthree.bin` (and Sun's OpenBoot `ultra5-obp-3.31.bin` and `ultra2-obp-3.25.bin` when the ref has
-   them; else the lab image's, the same images; and `openbios-sun4v`, the firmware of `-M sun4v-ldom`, in the same way), and `versions.txt` (role, ref, commit, both `--version` lines, the sha256
+   them; else the lab image's, the same images; and `openbios-sun4v`, the firmware of `-M sun4v-ldom`, and `QEMU,ffb.bin`, the Creator3D's FCode, in the same way), and `versions.txt` (role, ref, commit, both `--version` lines, the sha256
    of the binaries and of each firmware file, the fork's and tenox7/lemu's master and the drift).
    `--version` says `wsh-lemu-<commit>`.
 3. **free** (GitHub-hosted, public media only, each guest for each ref): `lemu.Dockerfile` puts the build into the lab image
@@ -563,6 +564,32 @@ The jobs:
    | `-2cpu` | fail, only on the idle limit (554 s) | 199.1% | 62 rounds, no wrong result |
 
    No ref that halts both CPUs has run yet.
+
+   **sun4u-ffb** (`matrix.py lemu-sun4u-ffb`, chosen by hand) is for branches that change `hw/display/sun_ffb.c` or
+   bring the Creator3D to sun4u (`-M sun4u -vga ffb`); the first is tenox7/lemu#185. Each guest boots once, at the
+   card's default 1152x900, and gets Sun's `ffb` driver (and OpenGL) from its CD. A row per case and ref:
+
+   | Case | What it shows | Estimate |
+   | --- | --- | --- |
+   | `sol10-ffb-x` | the driver attaches; X clients by pixels; 314 polygons at depths 8 and 24, by the card and by the X server in software; CDE; about 200 pictures of a 24-bit window moved over it | ~10 min |
+   | `sol9-ffb-opengl` | Sun OpenGL 1.2.2's `ogl_install_check` with its frame count, drawn with the card's triangles, Z and double buffers (from the trace); CDE | ~9 min |
+   | `sol7-ffb-x` | `Xsun` comes up, which it didn't before tenox7/lemu#159; X clients by pixels | ~5 min |
+
+   - LEMU master has no `-vga ffb` on sun4u, so every case fails there at QEMU's start (`unknown vga type: ffb`), in
+     about a minute for all three. That shows that the card is new, not that a fault is fixed.
+   - The firmware is the ref's OpenBoot `ultra5-obp-3.31.bin` and the ref's FCode `QEMU,ffb.bin`. LEMU's OpenBIOS
+     doesn't look in the UPA slot (our patch 0054), so there is no OpenBIOS case.
+   - Polygons and the moved window are judged after the power-off ("the rest passed"). On pve-qemu, 140 and 146 of 314
+     polygons differed before `wsh/0533` and none after; 11 of 200 pictures had wrong colours before `wsh/0536` and
+     none after. Two are allowed: the card waits at most 100 ms for the window's colours, and the host may be busy.
+   - Known, counted in the notes and never a failure: zero-width lines differ from the X server's own in 46 of 314 cases
+     (X11 leaves their pixels to the server). Not looked at: Sun OpenGL on Solaris 9 draws over windows in front of it.
+   - More than 5 frames a second are wanted from `ogl_install_check`: it drew 34 to 63 on pve-qemu, and 1 when the
+     retrace interrupt didn't arrive.
+   - Left out: polygons on Solaris 9 and 7, which have no compiler; the card's other video modes; `-M ultra2,creator=on`;
+     a trace of the FBC's plane enables and masks.
+
+   No LEMU ref has run it yet.
 5. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
    summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: the
    drift warning when there is one, a row per lab guest and ref (boot, login, idle host CPU with the

@@ -381,6 +381,43 @@ class Matrices(unittest.TestCase):
         self.assertIn("| smp-sol9-ultra2-1cpu | `master` | pass | idle 4.4% of a core |", table)
         self.assertIn("| smp-sol9-ultra2-2cpu | `master` | **FAIL** | idle host CPU use 200.4% of a core |", table)
 
+    def test_sun4u_ffb_suite(self):
+        """Three guests on the Creator3D with Sun's driver, each from its own CD, the ref's OpenBoot and FCode."""
+        cases = {name: rest for name, *rest in matrix.MATRICES["lemu-sun4u-ffb"]}
+        self.assertEqual({name: (scenario, disk, iso, v["PRODUCT"] if "PRODUCT" in v else None)
+                          for name, (scenario, disk, iso, v) in cases.items()}, {
+            "sol10-ffb-x": ("solaris-ffb-x.py", "install-sol10-sun4u.raw", matrix.SOL10_DVD, "Solaris_10/Product"),
+            "sol9-ffb-opengl": ("solaris-ffb-gl.py", "install-sol9-sun4u.raw", matrix.SOL9_DVD, None),
+            "sol7-ffb-x": ("solaris-ffb-x.py", "install-sol7-sun4u.raw", matrix.SOL7_CD, "Solaris_2.7/Product")})
+        for _, _, _, v in cases.values():
+            self.assertEqual((v["BIOS"], v["MEM"]), ("ultra5-obp-3.31.bin", "1024"))
+            self.assertIn("FAIL", v)
+            self.assertLessEqual(int(v["TIMEOUT"]), 900)
+        self.assertEqual(cases["sol10-ffb-x"][3]["XTESTS"], "poly move")
+        with open(os.path.join(HERE, "lemu.sh"), encoding="utf-8") as f:
+            self.assertRegex(f.read(), r'FIRMWARE_OPTIONAL="[^"]*\bQEMU,ffb\.bin\b')
+        self.assertTrue(lemu_summary.per_case("sun4u-ffb"))
+
+    def test_sun4u_ffb_rows(self):
+        """What each case counted, and a ref whose sun4u has no such card."""
+        with tempfile.TemporaryDirectory() as d:
+            branch, master = os.path.join(d, "branch"), os.path.join(d, "master")
+            case(branch, "sol10-ffb-x", 0, metrics={
+                "poly_differ_8": 0, "poly_differ_24": 0, "lines_differ_8": 46, "lines_differ_24": 46,
+                "move_frames": 200, "move_bad": 1})
+            case(branch, "sol9-ffb-opengl", 0, metrics={"oic_frames": 160, "oic_seconds": 4.71, "oic_fps": 33.96})
+            case(branch, "sol7-ffb-x", 1, "timed out: no Xsun")
+            for name, *_ in matrix.MATRICES["lemu-sun4u-ffb"]:
+                os.makedirs(os.path.join(master, name))
+                with open(os.path.join(master, name, "qemu.stderr"), "w", encoding="utf-8") as f:
+                    f.write("qemu-system-sparc64: unknown vga type: ffb\n")
+            table = lemu_summary.lab_table("sun4u-ffb", [("feat/ffb", branch), ("master", master)])
+        self.assertIn("| sol10-ffb-x | `feat/ffb` | pass | polygons that differ: 0 and 0; lines (known) that differ: "
+                      "46 and 46; window moved: 1 of 200 pictures wrong |", table)
+        self.assertIn("| sol9-ffb-opengl | `feat/ffb` | pass | OpenGL: 160 frames in 4.71 s (33.96 a second) |", table)
+        self.assertIn("| sol7-ffb-x | `feat/ffb` | **FAIL** | timed out: no Xsun |", table)
+        self.assertEqual(table.count("| `master` | **FAIL** | unknown vga type: ffb |"), 3)
+
     def test_workflow_options(self):
         """Every lemu-* matrix is a choice of the workflow's suite input, and nothing else is."""
         path = os.path.join(HERE, "..", "..", ".github", "workflows", "sparc-lab-lemu.yml")
