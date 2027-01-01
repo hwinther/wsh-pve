@@ -24,7 +24,9 @@
 # openbios-sparc64, QEMU,tcx.bin and QEMU,cgthree.bin, and Sun's OpenBoot ultra5-obp-3.31.bin when
 # the branch has it (LEMU since e4822c91a6; the same image as the one pve-qemu-kvm installs from
 # submodules/sparc, which an older branch keeps using), and in the same way the Ultra 2's OpenBoot
-# ultra2-obp-3.25.bin, openbios-sun4v (-M sun4v-ldom) and the Creator3D's FCode QEMU,ffb.bin.
+# ultra2-obp-3.25.bin and openbios-sun4v (-M sun4v-ldom). The FCode of two devices, QEMU,ffb.bin (the
+# Creator3D) and QEMU,hme.bin (a sunhme on PCI), is copied when the branch has it too, but never taken from the
+# lab image: lemu.Dockerfile removes the image's copies, so a branch without one runs without one.
 set -eu
 TREE=$(cd "$1" && pwd)
 mkdir -p "$2" "$3/bin" "$3/firmware"
@@ -33,7 +35,8 @@ OUT=$(cd "$3" && pwd)
 JOBS=${JOBS:-$(nproc)}
 PKGVERSION=${PKGVERSION:-wsh-lemu}
 FIRMWARE="openbios-sparc32 openbios-sparc64 QEMU,tcx.bin QEMU,cgthree.bin"
-FIRMWARE_OPTIONAL="ultra5-obp-3.31.bin ultra2-obp-3.25.bin openbios-sun4v QEMU,ffb.bin"
+FIRMWARE_OPTIONAL="ultra5-obp-3.31.bin ultra2-obp-3.25.bin openbios-sun4v"
+FIRMWARE_OWN="QEMU,ffb.bin QEMU,hme.bin"
 
 log() { printf '%s\n' "lemu: $*" >&2; }
 
@@ -68,6 +71,13 @@ for f in $FIRMWARE_OPTIONAL; do
 		cp "$TREE/pc-bios/$f" "$OUT/firmware/"
 	else
 		log "the branch has no pc-bios/$f: the lab image's stays"
+	fi
+done
+for f in $FIRMWARE_OWN; do
+	if [ -s "$TREE/pc-bios/$f" ]; then
+		cp "$TREE/pc-bios/$f" "$OUT/firmware/"
+	else
+		log "the branch has no pc-bios/$f: it runs without"
 	fi
 done
 for b in qemu-system-sparc qemu-system-sparc64; do

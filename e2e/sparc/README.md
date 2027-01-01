@@ -327,7 +327,7 @@ The jobs:
    fails at configure). The artifact `sparc-lemu-<role>` has the two
    binaries, the ref's own `pc-bios` images `openbios-sparc32`, `openbios-sparc64`, `QEMU,tcx.bin`
    and `QEMU,cgthree.bin` (and Sun's OpenBoot `ultra5-obp-3.31.bin` and `ultra2-obp-3.25.bin` when the ref has
-   them; else the lab image's, the same images; and `openbios-sun4v`, the firmware of `-M sun4v-ldom`, and `QEMU,ffb.bin`, the Creator3D's FCode, in the same way), and `versions.txt` (role, ref, commit, both `--version` lines, the sha256
+   them; else the lab image's, the same images; and `openbios-sun4v`, the firmware of `-M sun4v-ldom`, in the same way; `QEMU,ffb.bin` and `QEMU,hme.bin`, the FCode of the Creator3D and the sunhme, only when the ref has them: `lemu.Dockerfile` removes the lab image's), and `versions.txt` (role, ref, commit, both `--version` lines, the sha256
    of the binaries and of each firmware file, the fork's and tenox7/lemu's master and the drift).
    `--version` says `wsh-lemu-<commit>`.
 3. **free** (GitHub-hosted, public media only, each guest for each ref): `lemu.Dockerfile` puts the build into the lab image

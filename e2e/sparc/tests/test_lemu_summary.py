@@ -394,9 +394,17 @@ class Matrices(unittest.TestCase):
             self.assertIn("FAIL", v)
             self.assertLessEqual(int(v["TIMEOUT"]), 900)
         self.assertEqual(cases["sol10-ffb-x"][3]["XTESTS"], "poly move")
-        with open(os.path.join(HERE, "lemu.sh"), encoding="utf-8") as f:
-            self.assertRegex(f.read(), r'FIRMWARE_OPTIONAL="[^"]*\bQEMU,ffb\.bin\b')
         self.assertTrue(lemu_summary.per_case("sun4u-ffb"))
+
+    def test_device_fcode_is_the_refs(self):
+        """The ref's FCode of the Creator3D and the sunhme, or none: the lab image's copies go before the COPY."""
+        with open(os.path.join(HERE, "lemu.sh"), encoding="utf-8") as f:
+            names = re.search(r'FIRMWARE_OWN="([^"]*)"', f.read()).group(1).split()
+        self.assertEqual(names, ["QEMU,ffb.bin", "QEMU,hme.bin"])
+        with open(os.path.join(HERE, "lemu.Dockerfile"), encoding="utf-8") as f:
+            dockerfile = f.read()
+        removed = dockerfile.index("RUN rm -f " + " ".join(f"/usr/share/kvm/{n}" for n in names))
+        self.assertLess(removed, dockerfile.index("COPY firmware/"))
 
     def test_sun4u_ffb_rows(self):
         """What each case counted, and a ref whose sun4u has no such card."""

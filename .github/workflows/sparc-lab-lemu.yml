@@ -15,7 +15,8 @@ name: sparc lab LEMU
 # build (one job per ref): qemu-system-sparc and qemu-system-sparc64 (e2e/sparc/lemu.sh, in the lab
 # image so the libraries fit), with the ref's own pc-bios images (openbios-sparc32, openbios-sparc64,
 # QEMU,tcx.bin, QEMU,cgthree.bin, and openbios-sun4v and Sun's OpenBoot ultra5-obp-3.31.bin and
-# ultra2-obp-3.25.bin and the Creator3D's QEMU,ffb.bin when the ref has them) and versions.txt.
+# ultra2-obp-3.25.bin when the ref has them) and versions.txt. The FCode QEMU,ffb.bin (the Creator3D) and
+# QEMU,hme.bin (the sunhme) is the ref's or missing, never the lab image's.
 # The firmware is always the ref's, never the lab's. LEMU carries our OpenBIOS patches
 # since master 88d8e6fed6 (machines/openbios/patches, openbios-sparc64 rebuilt with them on
 # 2026-12-10), so no guest is in matrix.py's LEMU_NEEDS; a ref whose firmware lacks a patch a guest
@@ -309,11 +310,13 @@ jobs:
             else
               echo "firmware: none openbios-sun4v (the lab image's)"
             fi
-            if [ -f "$OUT/firmware/QEMU,ffb.bin" ]; then
-              (cd "$OUT/firmware" && sha256sum "QEMU,ffb.bin" | sed 's/^/firmware: /')
-            else
-              echo "firmware: none QEMU,ffb.bin (the lab image's)"
-            fi
+            for f in "QEMU,ffb.bin" "QEMU,hme.bin"; do
+              if [ -f "$OUT/firmware/$f" ]; then
+                (cd "$OUT/firmware" && sha256sum "$f" | sed 's/^/firmware: /')
+              else
+                echo "firmware: none $f (the ref has none, and the lab image's is removed)"
+              fi
+            done
             echo "fork master: $FORK_MASTER (hwinther/lemu)"
             echo "upstream master: $UPSTREAM_MASTER (tenox7/lemu)"
             echo "fork vs upstream: $DRIFT"
