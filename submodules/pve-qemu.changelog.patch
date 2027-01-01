@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 97b459f..a73acf9 100644
+index 97b459f..f8e33a6 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,179 @@
+@@ -1,10 +1,186 @@
++pve-qemu-kvm (11.1.3-7+wsh26) trixie; urgency=medium
++
++  * fix(pve-qemu): the disks match the RAM after a rollback to a
++    snapshot with RAM (#936)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 01 Jan 2027 22:55:01 +0000
++
 +pve-qemu-kvm (11.1.3-7+wsh25) trixie; urgency=medium
 +
 +  * feat(sparc): the Creator3D is LEMU's model again, and the Ultra 2
