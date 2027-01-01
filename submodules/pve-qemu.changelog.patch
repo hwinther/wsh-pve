@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 97b459f..e20c546 100644
+index 97b459f..a73acf9 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,172 @@
+@@ -1,10 +1,179 @@
++pve-qemu-kvm (11.1.3-7+wsh25) trixie; urgency=medium
++
++  * feat(sparc): the Creator3D is LEMU's model again, and the Ultra 2
++    can have one (#935)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 01 Jan 2027 20:10:25 +0000
++
 +pve-qemu-kvm (11.1.3-7+wsh24) trixie; urgency=medium
 +
 +  * feat(sparc): an idle Solaris with two CPUs leaves the host alone,
