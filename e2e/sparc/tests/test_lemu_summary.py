@@ -365,6 +365,7 @@ class Matrices(unittest.TestCase):
         scenario, disk, iso, v = cases.pop("smp-netbsd111-ultra2-2cpu")
         self.assertEqual((scenario, disk, iso), ("sparc64-smp.py", "install-netbsd111-ultra2.raw", None))
         self.assertEqual((v["GUEST"], v["SMP"], v["NIC"], v["SOAK"]), ("netbsd", "2", "hme", "180"))
+        self.assertLessEqual(int(v["TIMEOUT"]), 300)  # a boot that stalls mustn't take the default 900 s
         self.assertNotIn("CPU_BELOW", v)  # NetBSD spins with two CPUs: measured, not judged
         self.assertEqual(list(cases), ["smp-sol9-ultra2-1cpu", "smp-sol9-ultra2-2cpu"])
         for name, (scenario, disk, iso, v) in cases.items():

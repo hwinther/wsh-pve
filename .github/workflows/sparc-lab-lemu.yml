@@ -110,7 +110,7 @@ name: sparc lab LEMU
 # passes. ~21 min a ref whose CPUs all start (estimated), ~5 on master.
 # ultra2-smp: Solaris 9 on the Ultra 2 with 1 and 2 CPUs: idle host CPU, two jobs at once, a short load
 # (tenox7/lemu#176, which halts the idle CPUs of two); on master the 2-CPU case fails, at ~200% of a core idle.
-# And NetBSD 11.1 with 2 CPUs, which #176 must leave as it is. ~22 min a ref.
+# And NetBSD 11.1 with 2 CPUs, which #176 must leave as it is. ~23 min a ref.
 # sun4u-ffb: the Creator3D on sun4u (`-vga ffb`, tenox7/lemu#185) under OpenBoot 3.31 with Sun's own drivers:
 # Solaris 10's X, polygons against X's software drawing, CDE and a moved 24-bit window; Solaris 9's OpenGL and
 # CDE; Solaris 7's X. LEMU master has no such card on sun4u: QEMU doesn't start there. ~30 min a ref, <1 on
@@ -494,8 +494,8 @@ jobs:
     # sun4m-dbri-openbios ~80, sun4u-tick ~45 (estimated, from the cases' waits and the lab's plan9
     # matrix runs); idle-old ~25, sun-mouse ~14-20 and linux-cd ~6 (the cases timed one by one on 2026-12-30);
     # sun4u-sound ~23, sun4u-simba-sab ~5 and sun4v-vds ~12 (the cases timed one by one on 2026-12-31);
-    # sun4m-smp ~21 (estimated; ~5 on master, timed on 2026-12-31); ultra2-smp ~22
-    # (Solaris ~14, timed on 2027-01-01; NetBSD ~8, estimated); sun4u-ffb ~30 (<1 on master)
+    # sun4m-smp ~21 (estimated; ~5 on master, timed on 2026-12-31); ultra2-smp ~23
+    # (Solaris ~14, NetBSD ~9, timed on 2027-01-01); sun4u-ffb ~30 (<1 on master)
     timeout-minutes: 240
     permissions:
       contents: read
