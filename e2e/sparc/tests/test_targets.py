@@ -3637,7 +3637,8 @@ class Ultra2(unittest.TestCase):
         self.assertIn("-prom-env boot-device=cdrom disk", a)
         self.assertIn("scsi-hd,channel=0,scsi-id=0,lun=0", a)
         self.assertIn("scsi-cd,channel=0,scsi-id=6,lun=0", a)
-        self.assertIn("-net nic,model=sunhme", a)
+        self.assertIn("-net nic,model=sunhme,", a)
+        self.assertIn("-net nic,model=hme,", self.args(NIC="hme"))  # LEMU's name
         self.assertIn("-machine audiodev=snd0", a)
         self.assertNotIn("pciB", a)
         self.assertIn("-prom-env boot-device=disk cdrom", self.args())

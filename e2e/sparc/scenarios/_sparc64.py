@@ -121,7 +121,9 @@ def ultra2_args(v, out):
     if v["NIC"] != "none":
         net = "user,id=net0" if v.get("NET") == "user" else "user,id=net0,restrict=on"
         mac = v.get("MAC") or DEFAULTS["MAC"]
-        args += ["-netdev", net, "-net", f"nic,model=sunhme,macaddr={mac},netdev=net0"]
+        # the board's NIC is `sunhme` to pve-qemu and `hme` to LEMU (matrix.py LEMU_ULTRA2_SMP); a name the
+        # machine doesn't know leaves the NIC without a network
+        args += ["-netdev", net, "-net", f"nic,model={v['NIC']},macaddr={mac},netdev=net0"]
     for ev in filter(None, v.get("TRACE", "").split(",")):
         args += ["-trace", ev]
     if v.get("TRACE"):

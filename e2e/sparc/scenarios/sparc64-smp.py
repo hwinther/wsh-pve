@@ -13,7 +13,8 @@ NetBSD's GENERIC and Solaris do as installed. SMP=1 runs the same steps on one C
   SMP         CPUs                                               (2)
   SETTLE      seconds after login before measuring               (40)
   SECONDS     seconds the idle host CPU use is measured over     (60)
-  CPU_BELOW   fail unless that is below this % of a core         (none)
+  CPU_BELOW   fail unless that is below this % of a core; only at the end, so the work and the
+              load run on a QEMU without the idle halt too       (none)
   WORK        rounds of the awk loop that is timed               (3000000)
   SPEEDUP     fail unless two of them at once are this many times faster than one after the other
               (none with SMP=1)                                  (1.5)
@@ -178,9 +179,12 @@ def run(m, v):
     put(m, "/tmp/get", GET.replace("PORT", port))
     put(m, "/tmp/sum", f"{guest['awk']} \"BEGIN{{for(i=0;i<$1;i++)s=(s+i*i)%9973;print s}}\" </dev/null")
     time.sleep(int(v["SETTLE"]))
-    m.cpu_use(int(v["SECONDS"]), v["CPU_BELOW"] or None)
+    m.cpu_use(int(v["SECONDS"]))
     speedup(m, v)
     if int(v["SOAK"]):
         soak(m, v, guest, guest["get"].replace("PORT", port))
         check_cpus(m, guest, v["SMP"])
     m.metrics["poweroff_s"] = round(power_off(m, v), 1)
+    pct = m.metrics["cpu_pct"]
+    if v["CPU_BELOW"] and pct >= float(v["CPU_BELOW"]):
+        raise AssertionError(f"idle host CPU use {pct}% of a core, expected below {v['CPU_BELOW']}%; the rest passed")

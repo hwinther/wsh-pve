@@ -359,6 +359,28 @@ class Matrices(unittest.TestCase):
                 self.assertGreaterEqual(int(v["SOAK"]), 120)
         self.assertTrue(lemu_summary.per_case("sun4m-smp"))
 
+    def test_ultra2_smp_suite(self):
+        """One and two CPUs on the stored disk, the ref's own OpenBoot, LEMU's NIC name; the idle number in the row."""
+        cases = {name: rest for name, *rest in matrix.MATRICES["lemu-ultra2-smp"]}
+        self.assertEqual(list(cases), ["smp-sol9-ultra2-1cpu", "smp-sol9-ultra2-2cpu"])
+        for name, (scenario, disk, iso, v) in cases.items():
+            self.assertEqual((scenario, disk, iso), ("sparc64-smp.py", "install-sol9-ultra2.raw", None))
+            self.assertEqual((name[-4], v["NIC"]), (v["SMP"], "hme"))
+            self.assertLess(float(v["CPU_BELOW"]), 100)  # one CPU that spins
+        with open(os.path.join(HERE, "lemu.sh"), encoding="utf-8") as f:
+            self.assertRegex(f.read(), r'FIRMWARE_OPTIONAL="[^"]*\bultra2-obp-3\.25\.bin\b')
+        self.assertTrue(lemu_summary.per_case("ultra2-smp"))
+        with tempfile.TemporaryDirectory() as d:
+            for name, res in (("smp-sol9-ultra2-1cpu", {"code": 0, "status": "passed", "metrics": {"cpu_pct": 4.4}}),
+                              ("smp-sol9-ultra2-2cpu", {"code": 1, "status": "idle host CPU use 200.4% of a core",
+                                                        "metrics": {"cpu_pct": 200.4}})):
+                os.makedirs(os.path.join(d, name))
+                with open(os.path.join(d, name, "result.json"), "w", encoding="utf-8") as f:
+                    json.dump(res, f)
+            table = lemu_summary.lab_table("ultra2-smp", [("master", d)])
+        self.assertIn("| smp-sol9-ultra2-1cpu | `master` | pass | idle 4.4% of a core |", table)
+        self.assertIn("| smp-sol9-ultra2-2cpu | `master` | **FAIL** | idle host CPU use 200.4% of a core |", table)
+
     def test_workflow_options(self):
         """Every lemu-* matrix is a choice of the workflow's suite input, and nothing else is."""
         path = os.path.join(HERE, "..", "..", ".github", "workflows", "sparc-lab-lemu.yml")

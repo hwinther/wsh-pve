@@ -251,6 +251,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `lemu-linux-cd` | A LEMU branch's build: Debian 3.1's and 4.0's install CDs on `sun4u` (Linux 2.4.27 and 2.6.18) idle at the first question with the halt on and off, and 3.1's installer finding its CD on `ide.1`; see "LEMU branches" | ~6 min |
 | `lemu-sun4u-sound`, `lemu-sun4u-simba-sab`, `lemu-sun4v-vds` | A LEMU branch's build: NetBSD 11.1, Solaris 10 and Debian 7 play and record on the Ultra 5/10's CS4231 under OpenBoot; NetBSD 11.1 on `sun4u` saved and loaded, and lines pasted into its ddb; Solaris 10 on `sun4v-ldom` reading its disk's label under load; see "LEMU branches" | ~23 min, ~5 min, ~12 min |
 | `lemu-sun4m-smp` | A LEMU branch's build: Solaris 2.6 with 1, 2 and 4 CPUs under Sun's SS-20 PROM and with 2 under the SS-10's (`smp-soak.py`), and the SS-20 PROM started 6 times with 4 CPUs on a busy host (`sun-prom-cpus.py`); see "LEMU branches" | ~21 min (estimated), ~5 min on LEMU master |
+| `lemu-ultra2-smp` | A LEMU branch's build: Solaris 9 on the Ultra 2 with one and two CPUs (`sparc64-smp.py`): idle host CPU below 20% and 30% of a core, two jobs at once and, with two CPUs, 3 minutes of load; see "LEMU branches" | ~14 min |
 | `openboot` (= `openboot-disks` + `openboot-features`, which can run side by side), `openboot-known` | Sun's OpenBoot 3.31 on `sun4u` (`BIOS=ultra5-obp-3.31.bin`, needs a package with the image and pve-qemu `wsh/0254`): the install targets' stored disks (Solaris 7-10, Debian 7, FreeBSD 12.4) to login under OpenBoot and, for the times, under OpenBIOS with the same 1024 MB; Solaris 9 with 256, 512 and 768 MB (`Memory size`) and its network over the board's sunhme (`hme1`, a ping) and over a second one on `pciB` (`hme2`, its own MAC address, a ping; pve-qemu `wsh/0470`-`0471`; under OpenBIOS too, `hme1`, patch 0057 and `wsh/0522`); the Solaris 7 and Debian 12 CDs with `-boot d` on ttya and NetBSD 11.1's on the Rage Pro and the Creator3D (also at its largest mode, 1920x1200); Solaris 9's `ffb` driver and X (Xsun, CDE) on the Creator3D, its packages from the Solaris 9 DVD (`sol9-obp-ffb-x`, and at 1920x1200 `sol9-obp-ffb-x-max`); FreeBSD 12.4 with no NIC (the board's hme, pve-qemu `wsh/0267`); NetBSD 11.1 and OpenBSD 8.0 on ttya from their disks and CDs, lines pasted into NetBSD's ddb (`wsh/0468`), and OpenBSD with a ping over the board's hme (`wsh/0264`-`wsh/0267`); and `openboot-prompt.py` on ttya and on the Rage Pro with Stop-A, and a BREAK on ttya. `openboot-known` holds what fails under OpenBoot today, each until its cause is fixed (empty since the BSD fixes). Needs `--disks /mnt/os/disks` | ~25 min side by side |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
@@ -297,7 +298,8 @@ request can say how Linux, Solaris and NetBSD boot on it. It is started by hand 
   `sun4u-linktoggle` (see **sun4u-linktoggle** below), `sun4m-record`, `sun4m-dbri`, `ss10-bpp` or
   `plan9` (see **sun4m-record, sun4m-dbri, ss10-bpp and plan9** below), `idle-old`, `sun-mouse` or
   `linux-cd` (see **idle-old**, **sun-mouse** and **linux-cd** below), `sun4u-sound`, `sun4u-simba-sab` or
-  `sun4v-vds` (see the three of those names below), or `sun4m-smp` (see **sun4m-smp** below).
+  `sun4v-vds` (see the three of those names below), `sun4m-smp` or `ultra2-smp` (see **sun4m-smp** and
+  **ultra2-smp** below).
 
 **The baseline.** Every run builds and tests two refs of hwinther/lemu, each with its own `pc-bios`
 images: the branch, and the fork's `master`. The summary has a row for each next to the other, so it
@@ -323,8 +325,8 @@ The jobs:
    cases feed the lab's tone through the D-Bus display, `AUDIO=dbus`, so a tree that can't build it
    fails at configure). The artifact `sparc-lemu-<role>` has the two
    binaries, the ref's own `pc-bios` images `openbios-sparc32`, `openbios-sparc64`, `QEMU,tcx.bin`
-   and `QEMU,cgthree.bin` (and Sun's OpenBoot `ultra5-obp-3.31.bin` when the ref has it; else the
-   lab image's, the same image; and `openbios-sun4v`, the firmware of `-M sun4v-ldom`, in the same way), and `versions.txt` (role, ref, commit, both `--version` lines, the sha256
+   and `QEMU,cgthree.bin` (and Sun's OpenBoot `ultra5-obp-3.31.bin` and `ultra2-obp-3.25.bin` when the ref has
+   them; else the lab image's, the same images; and `openbios-sun4v`, the firmware of `-M sun4v-ldom`, in the same way), and `versions.txt` (role, ref, commit, both `--version` lines, the sha256
    of the binaries and of each firmware file, the fork's and tenox7/lemu's master and the drift).
    `--version` says `wsh-lemu-<commit>`.
 3. **free** (GitHub-hosted, public media only, each guest for each ref): `lemu.Dockerfile` puts the build into the lab image
@@ -543,6 +545,24 @@ The jobs:
    `-1cpu` passes (208 s), the other Solaris cases fail at the banner (12-16 s) and 0 of the 6 starts list 4 CPUs
    (24 s). pve-qemu-kvm 11.1.3-7+wsh22 gave the same for `-1cpu` and `-4cpu`. No ref that starts them has run yet.
    For a later SMP branch, add a case to the list in `matrix.py`.
+
+   **ultra2-smp** (`matrix.py lemu-ultra2-smp`, chosen by hand) is for branches that touch the Ultra 2's CPUs; the
+   first is tenox7/lemu#176, which halts the idle CPUs of Solaris with `-smp 2`. `smp-sol9-ultra2-1cpu` and `-2cpu`
+   are `sparc64-smp.py` with the stored disk `install-sol9-ultra2.raw`, under the ref's `ultra2-obp-3.25.bin`. The
+   load (`SOAK=180`) runs with two CPUs only:
+   - Idle host CPU below 20% of a core with one CPU and 30% with two. One halted CPU takes 4 to 10% on the lab host,
+     #176's author measured about 5% with two against under 3% with one, and a CPU that spins costs 100%.
+   - The limit is checked at the end, so a ref that fails it still shows whether the load passes.
+   - `NIC=hme`: LEMU's name for the board's NIC, `sunhme` in pve-qemu.
+
+   On LEMU master `db6a046669` (lab, 2027-01-01, each case once):
+
+   | Case | Result | Idle host CPU | Load |
+   | --- | --- | --- | --- |
+   | `-1cpu` | pass | 3.3% of a core | 10 rounds, no wrong result (a minute, since taken out: ~5 min without it) |
+   | `-2cpu` | fail, only on the idle limit (554 s) | 199.1% | 62 rounds, no wrong result |
+
+   No ref that halts both CPUs has run yet.
 5. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
    summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: the
    drift warning when there is one, a row per lab guest and ref (boot, login, idle host CPU with the
@@ -4727,7 +4747,7 @@ works: disk on the built-in IDE's primary master, CD-ROM on its secondary master
 | `sparc64-save-load.py` | an installed disk (NetBSD) on `sun4u`, logged in: the running machine saved to a file (QMP `migrate`), QEMU ended, the file loaded in a new QEMU (`-incoming defer`); the same shell must answer, `sleep 2` take its time and raw reads of the disk give the same checksums. A refused state fails with QEMU's message (`Bad config data: i=0x24` before pve-qemu `wsh/0419`). LEMU suite `sun4u-simba-sab` | ~1.5 min |
 | `sun4v-vds-stress.py` | Solaris 10 on `sun4v-ldom`: two `dd` readers of the raw disk and `prtvtoc` in a loop for `SECONDS` (300), the checksum of an area compared all the time. QEMU crashed before pve-qemu `wsh/0558`. LEMU suite `sun4v-vds` | `SECONDS` + ~7 min |
 | `sparc64-idle.py` | the sparc64 `idle.py`: QEMU's host CPU use at the shell, the guest clock, ten `sleep 1`, the time of an `awk` loop (`JOB`), and `LOAD` seconds of CPU and file load; `WAIT` first ends or waits out what the guest does after boot; NetBSD, OpenBSD, FreeBSD, Solaris 9/10 and Tribblix (see "Idle") | ~4 min (Solaris ~15, Tribblix ~35) |
-| `sparc64-smp.py` | the Sun Ultra 2 with `SMP` CPUs (2): the guest has them all, QEMU's host CPU use idle, two `awk` jobs at once against one after the other (`SPEEDUP`), then `SMP` + 1 shells for `SOAK` seconds with `awk`, `tar` through `gzip`, a file over the network, writes with `sync` and `expr`, every result compared; the console must answer all the time. NetBSD, OpenBSD (`bsd.mp`), Solaris, Debian (its `-smp` kernel) | `SOAK` + ~5 min |
+| `sparc64-smp.py` | the Sun Ultra 2 with `SMP` CPUs (2): the guest has them all, QEMU's host CPU use idle, two `awk` jobs at once against one after the other (`SPEEDUP`), then `SMP` + 1 shells for `SOAK` seconds with `awk`, `tar` through `gzip`, a file over the network, writes with `sync` and `expr`, every result compared; the console must answer all the time; `CPU_BELOW`, the idle limit, is checked last. NetBSD, OpenBSD (`bsd.mp`), Solaris, Debian (its `-smp` kernel). LEMU suite `ultra2-smp` | `SOAK` + ~5 min |
 | `debian-install-sparc.py`, `debian-firstboot.py`, `debian-boot-disk.py` with `ARCH=sparc64` | Debian 7.11 on sun4u from CD 1 with a preseed answer CD on the secondary IDE slave, its first boot and check ("Debian GNU/Linux 7 on sun4u") | install ~85 min, first boot ~3.5 min, check ~3 min |
 | `debian13-install-sparc64.py` | Debian 13 (debian-ports sid) from the sparc64 netinst with a preseed file on an answer CD (IDE secondary slave, `sr1`): the kernel options typed on the netinst's GRUB `linux` line, preseed/early_command loads the file; stops the VM when the install reboots, fails at the first question box ("Debian 13 on sun4u") | ~2.5 h |
 | `debian13-firstboot.py`, `debian13-boot-disk.py` | boot the installed Debian 13 disk through GRUB to `login:` on ttyS0; the first sets root's password (chpasswd), the marker and a user, the second records `COMMANDS` (and checks `CHECK`); both `poweroff` | ~4 min |
