@@ -10,15 +10,21 @@ Xvfb :9 -screen 0 1024x768x24 >/dev/null 2>&1 &
 xvfb=$!
 sleep 2
 export DISPLAY=:9
-# Waits until the game's loop runs (its first message), then focuses its window.
-# A fixed sleep was not enough on a slow runner: keys sent earlier were lost.
+# Waits until the game's loop runs (its first message) and has had a second at
+# nearly its 30 frames/s, then focuses its window. A fixed sleep was not enough
+# on a slow runner: keys sent earlier were lost, or held for so few frames that
+# the player stayed at the socket ring.
 ready() {
     i=0
     while ! grep -q "^WD_MSG FIND LUMEN" "$1" 2>/dev/null && [ $i -lt 200 ]; do
         sleep 0.1
         i=$((i + 1))
     done
-    sleep 0.5
+    i=0
+    while ! grep -qE "^WD_STATS fps=(2[5-9]|[3-9][0-9]) " "$1" && [ $i -lt 200 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
     win=$(xdotool search --onlyvisible --name "Wafer Deep" | head -1)
     xdotool windowfocus --sync "$win" || true
 }

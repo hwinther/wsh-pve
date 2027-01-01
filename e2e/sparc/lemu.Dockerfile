@@ -16,6 +16,8 @@ ARG LAB_IMAGE=wsh-sparc-lab
 FROM ${LAB_IMAGE}
 # --chmod: an Actions artifact drops the executable bit
 COPY --chmod=0755 bin/qemu-system-sparc bin/qemu-system-sparc64 /usr/local/bin/
+# The FCode of the Creator3D and the sunhme comes from the branch or not at all (versions.txt says which)
+RUN rm -f /usr/share/kvm/QEMU,ffb.bin /usr/share/kvm/QEMU,hme.bin
 # The whole directory: lemu.sh puts in it the four images and the optional ones
 COPY firmware/ /usr/share/kvm/
 COPY versions.txt /lab-lemu-versions.txt

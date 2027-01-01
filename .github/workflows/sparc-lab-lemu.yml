@@ -15,7 +15,8 @@ name: sparc lab LEMU
 # build (one job per ref): qemu-system-sparc and qemu-system-sparc64 (e2e/sparc/lemu.sh, in the lab
 # image so the libraries fit), with the ref's own pc-bios images (openbios-sparc32, openbios-sparc64,
 # QEMU,tcx.bin, QEMU,cgthree.bin, and openbios-sun4v and Sun's OpenBoot ultra5-obp-3.31.bin and
-# ultra2-obp-3.25.bin when the ref has them) and versions.txt.
+# ultra2-obp-3.25.bin when the ref has them) and versions.txt. The FCode QEMU,ffb.bin (the Creator3D) and
+# QEMU,hme.bin (the sunhme) is the ref's or missing, never the lab image's.
 # The firmware is always the ref's, never the lab's. LEMU carries our OpenBIOS patches
 # since master 88d8e6fed6 (machines/openbios/patches, openbios-sparc64 rebuilt with them on
 # 2026-12-10), so no guest is in matrix.py's LEMU_NEEDS; a ref whose firmware lacks a patch a guest
@@ -110,6 +111,10 @@ name: sparc lab LEMU
 # ultra2-smp: Solaris 9 on the Ultra 2 with 1 and 2 CPUs: idle host CPU, two jobs at once, a short load
 # (tenox7/lemu#176, which halts the idle CPUs of two); on master the 2-CPU case fails, at ~200% of a core idle.
 # ~14 min a ref.
+# sun4u-ffb: the Creator3D on sun4u (`-vga ffb`, tenox7/lemu#185) under OpenBoot 3.31 with Sun's own drivers:
+# Solaris 10's X, polygons against X's software drawing, CDE and a moved 24-bit window; Solaris 9's OpenGL and
+# CDE; Solaris 7's X. LEMU master has no such card on sun4u: QEMU doesn't start there. ~30 min a ref, <1 on
+# master.
 # A deliberate exception to "the sparc-lab runner
 # never runs pull request code" (sparc-lab.yml): the code is the owner's own fork, the run is started
 # by hand, and the job runs only when the owner started it (github.actor and github.triggering_actor).
@@ -128,7 +133,7 @@ on:
         required: true
         type: string
       suite:
-        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group), sun4m (SS-5), sun4m-audio (the SS-5's CS4231: Solaris 8/9 open /dev/audio), sun4m-sound (a tone played and checked), sun4m-stopa (Stop-A and go), openboot-disks or openboot-features (sun4u under Sun's OpenBoot 3.31), sun4m-linux-idle (Linux idle on the SS-5, linux-idle on and off), sun4m-escc-pace (Red Hat 5.x installers on ttya with and without escc.tx-pace-ns), sun4u-linktoggle (Solaris 10 DVD on sun4u, QMP set_link off/on, OpenBoot and OpenBIOS), sun4m-record (recording through the SS-5's CS4231), sun4m-dbri (DBRI play and record under Sun's SS-10 and SS-20 PROMs), ss10-bpp (NetBSD and Solaris on the SS-10 with its bpp), plan9 (Plan 9 2nd Edition on the SS-10 by boot net, with awk), plan9-cg3 (8 1/2 on the cg3: OpenBIOS 0050), sun4m-dbri-openbios (DBRI under OpenBIOS: OpenBIOS 0052), sun4u-tick (20 loaded NetBSD sun4u boots: OpenBIOS 0049), idle-old (Solaris 2.6 and 2.5.1 on sun4u and 2.2 on the SS-10, idle halt on and off), sun-mouse (the Sun mouse: Solaris 2.6 on the SS-20, Debian 7 on sun4u), linux-cd (Debian 3.1 and 4.0 install CDs on sun4u: Linux 2.4 and 2.6 idle, the CD on ide.1), sun4u-sound (the Ultra 5/10's CS4231 under OpenBoot), sun4u-simba-sab (NetBSD on sun4u saved and loaded, lines pasted into ddb), sun4v-vds (Solaris 10 on sun4v-ldom, disk labels under load), sun4m-smp (Solaris 2.6 with up to 4 CPUs under Sun's SS-20 and SS-10 PROMs), ultra2-smp (Solaris 9 on the Ultra 2 with 1 and 2 CPUs: idle host CPU and load)"
+        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group), sun4m (SS-5), sun4m-audio (the SS-5's CS4231: Solaris 8/9 open /dev/audio), sun4m-sound (a tone played and checked), sun4m-stopa (Stop-A and go), openboot-disks or openboot-features (sun4u under Sun's OpenBoot 3.31), sun4m-linux-idle (Linux idle on the SS-5, linux-idle on and off), sun4m-escc-pace (Red Hat 5.x installers on ttya with and without escc.tx-pace-ns), sun4u-linktoggle (Solaris 10 DVD on sun4u, QMP set_link off/on, OpenBoot and OpenBIOS), sun4m-record (recording through the SS-5's CS4231), sun4m-dbri (DBRI play and record under Sun's SS-10 and SS-20 PROMs), ss10-bpp (NetBSD and Solaris on the SS-10 with its bpp), plan9 (Plan 9 2nd Edition on the SS-10 by boot net, with awk), plan9-cg3 (8 1/2 on the cg3: OpenBIOS 0050), sun4m-dbri-openbios (DBRI under OpenBIOS: OpenBIOS 0052), sun4u-tick (20 loaded NetBSD sun4u boots: OpenBIOS 0049), idle-old (Solaris 2.6 and 2.5.1 on sun4u and 2.2 on the SS-10, idle halt on and off), sun-mouse (the Sun mouse: Solaris 2.6 on the SS-20, Debian 7 on sun4u), linux-cd (Debian 3.1 and 4.0 install CDs on sun4u: Linux 2.4 and 2.6 idle, the CD on ide.1), sun4u-sound (the Ultra 5/10's CS4231 under OpenBoot), sun4u-simba-sab (NetBSD on sun4u saved and loaded, lines pasted into ddb), sun4v-vds (Solaris 10 on sun4v-ldom, disk labels under load), sun4m-smp (Solaris 2.6 with up to 4 CPUs under Sun's SS-20 and SS-10 PROMs), ultra2-smp (Solaris 9 on the Ultra 2 with 1 and 2 CPUs: idle host CPU and load), sun4u-ffb (the Creator3D on sun4u: X on Solaris 10, 9 and 7, Sun OpenGL)"
         type: choice
         options:
           - sun4u
@@ -156,6 +161,7 @@ on:
           - sun4v-vds
           - sun4m-smp
           - ultra2-smp
+          - sun4u-ffb
         default: sun4u
 
 permissions: {}
@@ -304,6 +310,13 @@ jobs:
             else
               echo "firmware: none openbios-sun4v (the lab image's)"
             fi
+            for f in "QEMU,ffb.bin" "QEMU,hme.bin"; do
+              if [ -f "$OUT/firmware/$f" ]; then
+                (cd "$OUT/firmware" && sha256sum "$f" | sed 's/^/firmware: /')
+              else
+                echo "firmware: none $f (the ref has none, and the lab image's is removed)"
+              fi
+            done
             echo "fork master: $FORK_MASTER (hwinther/lemu)"
             echo "upstream master: $UPSTREAM_MASTER (tenox7/lemu)"
             echo "fork vs upstream: $DRIFT"
@@ -482,7 +495,7 @@ jobs:
     # matrix runs); idle-old ~25, sun-mouse ~14-20 and linux-cd ~6 (the cases timed one by one on 2026-12-30);
     # sun4u-sound ~23, sun4u-simba-sab ~5 and sun4v-vds ~12 (the cases timed one by one on 2026-12-31);
     # sun4m-smp ~21 (estimated; ~5 on master, timed on 2026-12-31); ultra2-smp ~14
-    # (master, timed on 2027-01-01)
+    # (master, timed on 2027-01-01); sun4u-ffb ~30 (<1 on master)
     timeout-minutes: 240
     permissions:
       contents: read

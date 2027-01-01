@@ -21,17 +21,19 @@ The disk is changed (packages are added): give it a copy of install-sol9-sun4u.r
               CD's OGLDemos): put on a CD of its own and run for DEMO_SECONDS; "" skips it  ("")
   DEMO_CANDLE run Candle/candle from the same OGLDemos directory as well  (0)
   DEMO_SECONDS  seconds glaze_notexture runs before the screenshot  (60)
+  OIC_FPS_ABOVE fail unless ogl_install_check draws more frames a second than this. Without the card's
+              retrace interrupt the driver waits a second for each frame: 0.99 FPS, else 30 to 60  (none)
   OIC_BUFFERS   expected OpenGL buffer path, hardware or software  (trace check skipped)
   GLX_PROBES    space-separated stencil and/or gears, or demo for Tidal Lock with AUDIO=wav
                 in place of ogl_install_check, compiled in the guest  ("")
-  CC_PKGS      DVD compiler and development packages to add if missing  ("")
 
-and those of solaris-ffb-x.py (PRODUCT, PKGS, CD_DEV, and X=cde to check CDE after the GL clients).
+and those of solaris-ffb-x.py (PRODUCT, PKGS, CD_DEV, CC_PKGS, and X=cde to check CDE after the GL clients).
 
 The checks: ogl_install_check reports a direct context with OpenGL rendering, double buffering and a
 28-bit depth buffer. GLX reports those capabilities with either hardware or software buffers. The
 ogl_install_check window (640x426 at the top left, no window manager) and the glaze_notexture window
-both hold a shaded image. Metrics include oic_renderer and oic_fps from ogl_install_check's report.
+both hold a shaded image. Metrics include oic_renderer, oic_frames, oic_seconds and oic_fps from
+ogl_install_check's report.
 """
 import importlib
 import os
@@ -47,8 +49,8 @@ ffbx = importlib.import_module("solaris-ffb-x")
 
 DEFAULTS = {**ffbx.DEFAULTS, "X": "", "GL_PRODUCT": "SW_Supp_CD/OpenGL_1.2.2/Product",
             "GL_PKGS": "SUNWglh SUNWglrt SUNWglrtu SUNWglrtx SUNWglsr SUNWglsrz SUNWglsrx SUNWffbgl SUNWffbgx",
-            "OIC_SECONDS": "90", "OIC_BUFFERS": "", "DEMOS": "", "DEMO_SECONDS": "60", "DEMO_CANDLE": "0",
-            "GLX_PROBES": "", "CC_PKGS": ""}
+            "OIC_SECONDS": "90", "OIC_FPS_ABOVE": "", "OIC_BUFFERS": "", "DEMOS": "", "DEMO_SECONDS": "60",
+            "DEMO_CANDLE": "0", "GLX_PROBES": ""}
 OIC = (640, 426)     # ogl_install_check's window at 0,0
 GLAZE = (500, 500)   # glaze_notexture's window at 0,0 (-geometry)
 PROBE_SIZE = (320, 240)
@@ -102,9 +104,13 @@ def install_check(m, v):
         raise AssertionError("ogl_install_check: no direct OpenGL rendering")
     if not m.metrics["oic_double"] or m.metrics["oic_depth_bits"] != 28:
         raise AssertionError("ogl_install_check: expected double buffering and 28-bit depth")
-    fps = re.findall(r"frames in [\d.]+ seconds -- ([\d.]+) FPS", out)
+    fps = re.findall(r"(\d+) frames in ([\d.]+) seconds -- ([\d.]+) FPS", out)
     if fps:
-        m.metrics["oic_fps"] = float(fps[-1])
+        frames, seconds, rate = fps[-1]
+        m.metrics.update(oic_frames=int(frames), oic_seconds=float(seconds), oic_fps=float(rate))
+    if v["OIC_FPS_ABOVE"] and m.metrics.get("oic_fps", 0) <= float(v["OIC_FPS_ABOVE"]):
+        raise AssertionError(f"ogl_install_check: {m.metrics.get('oic_fps')} frames a second, expected more than "
+                             f"{v['OIC_FPS_ABOVE']} (the retrace interrupt?)")
 
 
 def check_oic_buffers(m, expected):
@@ -194,14 +200,7 @@ def demo_cd(m, v, probes):
 
 def mount_demo_cd(m, v, probes):
     cd = demo_cd(m, v, probes)
-    shell(m, "umount /dvd")
-    m.change_medium("drive-cd", cd)
-    time.sleep(5)
-    shell(m, "mkdir -p /demo")
-    # Solaris 10 can report "no such device" on the first open after a media change.
-    ffbx.check(m, f"for i in 1 2 3; do mount -F hsfs -o ro {v['CD_DEV']} /demo && "
-                  "echo demo-mounted && break; sleep 5; done",
-               r"^demo-mounted$", "the demo CD")
+    ffbx.mount_cd(m, v, cd)
 
 
 def glaze(m, v):
@@ -225,19 +224,6 @@ def candle(m, v):
         shaded(m, png, ffbx.x_size(v), "candle")
     finally:
         shell(m, "cat /tmp/candle.out; pkill -x candle; sleep 3")
-
-
-def probe_compiler(m, v):
-    if v["CC_PKGS"]:
-        shell(m, f'pkgs=; for p in {v["CC_PKGS"]}; do pkginfo -q "$p" || pkgs="$pkgs $p"; done')
-        shell(m, f'test -z "$pkgs" || pkgadd -n -a /tmp/admin -d /dvd/{v["PRODUCT"]} $pkgs', 1800)
-    find = ("for c in /usr/sfw/bin/gcc /opt/sfw/bin/gcc /usr/ccs/bin/cc /opt/SUNWspro/bin/cc /usr/bin/cc; "
-            'do test -x "$c" && echo "CC=$c" && break; done')
-    out, _ = shell(m, find)
-    cc = re.search(r"^CC=(/\S+)$", out, re.M)
-    if not cc:
-        raise AssertionError("GLX_PROBES requires a Solaris C compiler")
-    return cc.group(1)
 
 
 def stencil_probe(m):
@@ -326,7 +312,7 @@ def run(m, v):
         install_check(m, v)
         install_check_shot(m, v)
     if v["DEMOS"] or probes:
-        cc = probe_compiler(m, v) if probes else None
+        cc = ffbx.probe_compiler(m, v) if probes else None
         mount_demo_cd(m, v, probes)
         if v["DEMOS"]:
             glaze(m, v)
