@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 97b459f..8dd88be 100644
+index 97b459f..e20c546 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,165 @@
+@@ -1,10 +1,172 @@
++pve-qemu-kvm (11.1.3-7+wsh24) trixie; urgency=medium
++
++  * feat(sparc): an idle Solaris with two CPUs leaves the host alone,
++    and all CPUs under Sun's SS-20 PROM (#934)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 01 Jan 2027 18:24:08 +0000
++
 +pve-qemu-kvm (11.1.3-7+wsh23) trixie; urgency=medium
 +
 +  * fix(esp): keep SCSI commands in snapshots and live migrations (#933)
