@@ -77,10 +77,10 @@ index a6c0e8d..50cf1d1 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..a4104c0 100644
+index 542c06b..748fb57 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,503 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,507 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -584,6 +584,10 @@ index 542c06b..a4104c0 100644
 +wsh/0576-tests-qtest-test-the-start-of-several-CPUs-with-a-Su.patch
 +wsh/0577-target-sparc-save-which-CPUs-the-MBus-arbiter-has-st.patch
 +wsh/0578-tests-qtest-test-a-saved-state-with-CPUs-that-the-ar.patch
++wsh/0579-hw-display-ffb-the-retrace-interrupt-through-the-use.patch
++wsh/0580-hw-display-ffb-property-card-for-a-second-card-in-a.patch
++wsh/0581-hw-sparc64-ultra2-property-creator-a-Creator3D-in-th.patch
++wsh/0582-tests-qtest-test-the-Creator3D-of-the-Ultra-2-and-it.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -140745,6 +140749,804 @@ index 0000000..98e87b8
 +     qtest_add_data_func("/sun4m-smp-prom/SS-20/mxcc", "SS-20", test_mxcc);
 +     return g_test_run();
 + }
+diff --git a/debian/patches/wsh/0579-hw-display-ffb-the-retrace-interrupt-through-the-use.patch b/debian/patches/wsh/0579-hw-display-ffb-the-retrace-interrupt-through-the-use.patch
+new file mode 100644
+index 0000000..b2c87e9
+--- /dev/null
++++ b/debian/patches/wsh/0579-hw-display-ffb-the-retrace-interrupt-through-the-use.patch
+@@ -0,0 +1,132 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: the retrace interrupt through the user registers
++
++The retrace interrupt was controlled through the kernel set's register 0x900
++only, with bit 3 as its enable and bit 2 as its status, cleared by writing 1.
++That is how Solaris 8 uses it. The X servers of Solaris 2.6 and 7 use the same
++register of the user set (the UCSR), and as two bits of command: 10 turns the
++interrupt on, 01 turns it off and forgets a retrace that came. They wait for it
++without a limit when they load the window ID table.
++
++Both sets now reach the one interrupt, and a write is read as:
++
++  10  on
++  01  off, and a retrace that came is forgotten
++  11  on, and a retrace that came is forgotten
++  00  with bit 0 set: off; without it the interrupt stays as it is
++
++The rules are Jade Nekotenshi's, from the Ultra 2 model that LEMU had before;
++this is how they came into the common model. The format of saved states is the
++same.
++
++Never for QEMU: this is LEMU's code.
++
++Origin: https://github.com/tenox7/lemu/commit/d070eab9b19a2c33d38094084b34806fd32bb8fd
++Origin: https://github.com/tenox7/lemu/commit/e9536ee8b0d9b40dccaea568b6287baa68f21699
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 12919c7..2bd2b80 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -1836,6 +1836,9 @@ static void ffb_font(FFBState *s, uint32_t val)
++     s->fbc_regs[FBC_FONTXY / 4] = ((uint32_t)(y & 0xffff) << 16) | (x & 0xffff);
++ }
++ 
+++static void ffb_vint_write(FFBState *s, uint32_t val);
+++static uint32_t ffb_vint_read(FFBState *s);
+++
++ static uint64_t ffb_fbc_read(void *opaque, hwaddr addr, unsigned size)
++ {
++     FFBState *s = opaque;
++@@ -1843,7 +1846,8 @@ static uint64_t ffb_fbc_read(void *opaque, hwaddr addr, unsigned size)
++ 
++     switch (addr) {
++     case FBC_UCSR:
++-        val = UCSR_FIFO_FREE | (s->fbc_regs[FBC_UCSR / 4] & UCSR_ERRORS);
+++        val = UCSR_FIFO_FREE | (s->fbc_regs[FBC_UCSR / 4] & UCSR_ERRORS) |
+++              ffb_vint_read(s);
++         break;
++     case FBC_AFB_FEM:
++         val = 0;
++@@ -1890,6 +1894,7 @@ static void ffb_fbc_write(void *opaque, hwaddr addr, uint64_t val,
++     case FBC_UCSR:
++         /* writing an error bit clears it */
++         s->fbc_regs[FBC_UCSR / 4] &= ~(val & UCSR_ERRORS);
+++        ffb_vint_write(s, val);
++         return;
++     case FBC_FONT:
++         ffb_font(s, val);
++@@ -2063,6 +2068,7 @@ static const MemoryRegionOps ffb_fbc_ops = {
++ #define KREG_VINT           0x900
++ #define KREG_VINT_SEEN      0x4
++ #define KREG_VINT_ENABLE    0x8
+++#define KREG_VINT_MASK      (KREG_VINT_SEEN | KREG_VINT_ENABLE)
++ 
++ static uint32_t ffb_pll_hz(uint32_t pll);
++ static int ffb_pixels_per_clock(FFBState *s);
++@@ -2120,6 +2126,34 @@ static void ffb_vbl_tick(void *opaque)
++     ffb_vbl_update(s);
++ }
++ 
+++/*
+++ * The two bits as the guest writes them, through the kernel set or through
+++ * the user set's UCSR:
+++ *   10  on (Solaris 2.6 and 7, when the X server waits for a retrace)
+++ *   01  off, and a retrace that came is forgotten (their handler)
+++ *   11  on, and a retrace that came is forgotten (Solaris 8 and later)
+++ *   00  with bit 0: off. Without it, a write for the register's other bits,
+++ *       which leaves the interrupt as it is.
+++ */
+++static void ffb_vint_write(FFBState *s, uint32_t val)
+++{
+++    if (!(val & (KREG_VINT_MASK | 1))) {
+++        return;
+++    }
+++    s->kregs[KREG_VINT / 4] &= ~KREG_VINT_MASK;
+++    s->kregs[KREG_VINT / 4] |= val & KREG_VINT_ENABLE;
+++    if (val & KREG_VINT_SEEN) {
+++        s->vbl_seen = false;
+++    }
+++    ffb_vbl_update(s);
+++}
+++
+++static uint32_t ffb_vint_read(FFBState *s)
+++{
+++    return (s->kregs[KREG_VINT / 4] & KREG_VINT_ENABLE) |
+++           (s->vbl_seen ? KREG_VINT_SEEN : 0);
+++}
+++
++ /* The kernel registers: kept, the configuration ones read back */
++ static uint64_t ffb_kreg_read(void *opaque, hwaddr addr, unsigned size)
++ {
++@@ -2127,7 +2161,7 @@ static uint64_t ffb_kreg_read(void *opaque, hwaddr addr, unsigned size)
++     uint32_t val = s->kregs[(addr & (FFB_REGS_SIZE - 1)) / 4];
++ 
++     if ((addr & (FFB_REGS_SIZE - 1)) == KREG_VINT) {
++-        val = (val & ~KREG_VINT_SEEN) | (s->vbl_seen ? KREG_VINT_SEEN : 0);
+++        val = (val & ~KREG_VINT_MASK) | ffb_vint_read(s);
++     }
++     trace_ffb_kreg_read(addr, val);
++     return val;
++@@ -2139,15 +2173,15 @@ static void ffb_kreg_write(void *opaque, hwaddr addr, uint64_t val,
++     FFBState *s = opaque;
++ 
++     trace_ffb_kreg_write(addr, val);
+++    if ((addr & (FFB_REGS_SIZE - 1)) == KREG_VINT) {
+++        s->kregs[KREG_VINT / 4] = (val & ~KREG_VINT_MASK) |
+++                                  (s->kregs[KREG_VINT / 4] & KREG_VINT_ENABLE);
+++        ffb_vint_write(s, val);
+++        return;
+++    }
++     s->kregs[(addr & (FFB_REGS_SIZE - 1)) / 4] = val;
++     if (addr == FBC_FBCFG0) {
++         ffb_write_fbcfg0(s, val);
++-    } else if ((addr & (FFB_REGS_SIZE - 1)) == KREG_VINT) {
++-        s->kregs[KREG_VINT / 4] &= ~KREG_VINT_SEEN;
++-        if (val & KREG_VINT_SEEN) {
++-            s->vbl_seen = false;
++-        }
++-        ffb_vbl_update(s);
++     }
++ }
++ 
+diff --git a/debian/patches/wsh/0580-hw-display-ffb-property-card-for-a-second-card-in-a.patch b/debian/patches/wsh/0580-hw-display-ffb-property-card-for-a-second-card-in-a.patch
+new file mode 100644
+index 0000000..eb42b6c
+--- /dev/null
++++ b/debian/patches/wsh/0580-hw-display-ffb-property-card-for-a-second-card-in-a.patch
+@@ -0,0 +1,110 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: property card, for a second card in a machine
++
++A machine with two UPA graphics slots, as the Ultra 80, has two Creators. The
++card's three RAM blocks have fixed names, which two cards cannot share. With
++card=1 they are "ffb1.vram", "ffb1.vram-b" and "ffb1.vram-c".
++
++No machine here has two cards. This is taken so that the model is the same file
++as LEMU's hw/display/sun_ffb.c: after this patch the two don't differ.
++
++Never for QEMU: this is how it is in LEMU.
++
++Origin: https://github.com/tenox7/lemu/commit/3b40f2c2832884ed1e7534479652cb38d8e44178
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 2bd2b80..062b656 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -435,6 +435,7 @@ struct FFBState {
++     /* the start mode (properties), and the size the screen has now */
++     uint16_t cfg_width, cfg_height, cfg_refresh;
++     bool cfg_hires_3d;
+++    uint8_t card_no;            /* 1: a second card */
++     bool hires_3d;
++     const FFBMode *mode;
++     uint16_t width, height;
++@@ -3150,21 +3151,27 @@ static void ffb_realize(DeviceState *dev, Error **errp)
++                           FFB_REGS_SIZE);
++     memory_region_add_subregion(&s->slot, FFB_KREG, &s->kreg);
++ 
++-    memory_region_init_ram(&s->vram, obj, "ffb.vram", FFB_VRAM_SIZE, errp);
+++    memory_region_init_ram(&s->vram, obj,
+++                           s->card_no ? "ffb1.vram" : "ffb.vram",
+++                           FFB_VRAM_SIZE, errp);
++     if (*errp) {
++         return;
++     }
++     memory_region_set_log(&s->vram, true, DIRTY_MEMORY_VGA);
++     s->v = memory_region_get_ram_ptr(&s->vram);
++     /* buffers B and C are reached only through the pixel processor */
++-    memory_region_init_ram(&s->vram_b, obj, "ffb.vram-b", FFB_VRAM_SIZE, errp);
+++    memory_region_init_ram(&s->vram_b, obj,
+++                           s->card_no ? "ffb1.vram-b" : "ffb.vram-b",
+++                           FFB_VRAM_SIZE, errp);
++     if (*errp) {
++         return;
++     }
++     /* what is drawn in it shows when a window lookup picks it */
++     memory_region_set_log(&s->vram_b, true, DIRTY_MEMORY_VGA);
++     s->vb = memory_region_get_ram_ptr(&s->vram_b);
++-    memory_region_init_ram(&s->vram_c, obj, "ffb.vram-c", FFB_VRAM_SIZE, errp);
+++    memory_region_init_ram(&s->vram_c, obj,
+++                           s->card_no ? "ffb1.vram-c" : "ffb.vram-c",
+++                           FFB_VRAM_SIZE, errp);
++     if (*errp) {
++         return;
++     }
++@@ -3422,6 +3429,8 @@ static const Property ffb_properties[] = {
++     /* 0: 66 Hz at 1152x900 (Sun's default), else the size's highest rate */
++     DEFINE_PROP_UINT16("refresh", FFBState, cfg_refresh, 0),
++     DEFINE_PROP_BOOL("hires-3d", FFBState, cfg_hires_3d, false),
+++    /* 1 for a second card, to tell its memory from the first one's */
+++    DEFINE_PROP_UINT8("card", FFBState, card_no, 0),
++ };
++ 
++ static void ffb_class_init(ObjectClass *klass, const void *data)
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index aa1fa4c..b294ae5 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -2449,11 +2449,39 @@ static void test_migrate_buffers(void)
++     g_assert_cmpstr(lost->str, ==, "");
++ }
++ 
+++/*
+++ * A second card in a machine (property card=1) has RAM blocks of its own
+++ * names, so two cards can be saved with the machine. No machine here has
+++ * two: this is the one card, told it is the second.
+++ */
+++static void test_card(void)
+++{
+++    QTestState *qts = qtest_init("-M sun4u -vga ffb");
+++    char *info = qtest_hmp(qts, "info ramblock");
+++
+++    g_assert_nonnull(strstr(info, "ffb.vram"));
+++    g_assert_nonnull(strstr(info, "ffb.vram-b"));
+++    g_assert_nonnull(strstr(info, "ffb.vram-c"));
+++    g_assert_null(strstr(info, "ffb1.vram"));
+++    g_free(info);
+++    qtest_quit(qts);
+++
+++    qts = qtest_init("-M sun4u -vga ffb -global sun-ffb.card=1");
+++    info = qtest_hmp(qts, "info ramblock");
+++    g_assert_nonnull(strstr(info, "ffb1.vram"));
+++    g_assert_nonnull(strstr(info, "ffb1.vram-b"));
+++    g_assert_nonnull(strstr(info, "ffb1.vram-c"));
+++    g_assert_null(strstr(info, "ffb.vram"));
+++    g_free(info);
+++    qtest_quit(qts);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++ 
++     qtest_add_func("/sun4u/ffb/dac", test_dac);
+++    qtest_add_func("/sun4u/ffb/card", test_card);
++     qtest_add_func("/sun4u/ffb/cursor", test_cursor);
++     qtest_add_func("/sun4u/ffb/status", test_status);
++     qtest_add_func("/sun4u/ffb/fill", test_fill);
+diff --git a/debian/patches/wsh/0581-hw-sparc64-ultra2-property-creator-a-Creator3D-in-th.patch b/debian/patches/wsh/0581-hw-sparc64-ultra2-property-creator-a-Creator3D-in-th.patch
+new file mode 100644
+index 0000000..97e89fd
+--- /dev/null
++++ b/debian/patches/wsh/0581-hw-sparc64-ultra2-property-creator-a-Creator3D-in-th.patch
+@@ -0,0 +1,97 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/sparc64/ultra2: property creator, a Creator3D in the UPA slot
++
++-M ultra2,creator=on puts a Creator3D at UPA port 0x1e, the only one the board
++has a slot for, in place of the cg6 that -vga cg6 gives. It starts at 1280x1024
++and its retrace interrupt goes to the SYSIO's graphics interrupt, which the
++SYSIO had already. The card is the one of sun4u's -vga ffb.
++
++What is not as in LEMU: the cg6 is not an SBus card that takes any slot here,
++so nothing changes about it.
++
++Never for QEMU: this is LEMU's code.
++
++Origin: https://github.com/tenox7/lemu/commit/f719e6a6ad6c8374def984d9c900e8031a588ab8
++Origin: https://github.com/tenox7/lemu/commit/e9536ee8b0d9b40dccaea568b6287baa68f21699
++Origin: https://github.com/tenox7/lemu/commit/55d59f06cb4db195d484bc5b4dec66794a53350c
++---
++diff --git a/hw/sparc64/Kconfig b/hw/sparc64/Kconfig
++index 5231a81..87514d6 100644
++--- a/hw/sparc64/Kconfig
+++++ b/hw/sparc64/Kconfig
++@@ -48,6 +48,7 @@ config ULTRA2
++     select ESCC
++     select FDC_SYSBUS
++     select CG6
+++    select FFB
++     select CS4231
++     select SUN_BPP
++     select SUN_FAS366
++diff --git a/hw/sparc64/ultra2.c b/hw/sparc64/ultra2.c
++index 74b564f..4d6fcd6 100644
++--- a/hw/sparc64/ultra2.c
+++++ b/hw/sparc64/ultra2.c
++@@ -83,6 +83,9 @@
++ #define RAM_GROUP_SIZE      (512 * MiB)
++ #define RAM_MAX             (4 * RAM_GROUP_SIZE)
++ 
+++/* the UPA port of a Creator: the only one the board has a slot for */
+++#define FFB_BASE            0x1fc00000000ULL
+++
++ #define CPU_CLOCK           300000000
++ 
++ /*
++@@ -116,6 +119,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(Ultra2Machine, ULTRA2_MACHINE)
++ struct Ultra2Machine {
++     MachineState parent_obj;
++ 
+++    bool creator;
++     bool idle_halt;
++     Notifier powerdown;
++     qemu_irq power_button;
++@@ -767,7 +771,16 @@ static void ultra2_init(MachineState *machine)
++     sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
++     sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, BPP_BASE);
++ 
++-    if (graphics && vga_interface_type == VGA_CG6) {
+++    if (graphics && m->creator) {
+++        dev = qdev_new("sun-ffb");
+++        qdev_prop_set_uint16(dev, "width", 1280);
+++        qdev_prop_set_uint16(dev, "height", 1024);
+++        sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+++        sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, FFB_BASE);
+++        sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+++                           qdev_get_gpio_in(sysio, SYSIO_INO_GFX));
+++        vga_interface_created = true;
+++    } else if (graphics && vga_interface_type == VGA_CG6) {
++         dev = qdev_new("sun-cg6");
++         qdev_prop_set_uint16(dev, "width", graphic_width ?: 1152);
++         qdev_prop_set_uint16(dev, "height", graphic_height ?: 900);
++@@ -834,6 +847,16 @@ static void ultra2_set_idle_halt(Object *obj, bool value, Error **errp)
++     ULTRA2_MACHINE(obj)->idle_halt = value;
++ }
++ 
+++static bool ultra2_get_creator(Object *obj, Error **errp)
+++{
+++    return ULTRA2_MACHINE(obj)->creator;
+++}
+++
+++static void ultra2_set_creator(Object *obj, bool value, Error **errp)
+++{
+++    ULTRA2_MACHINE(obj)->creator = value;
+++}
+++
++ static void ultra2_machine_instance_init(Object *obj)
++ {
++     ULTRA2_MACHINE(obj)->idle_halt = true;
++@@ -865,6 +888,10 @@ static void ultra2_class_init(ObjectClass *oc, const void *data)
++     object_class_property_set_description(oc, "idle-halt",
++         "Halt a CPU while a known guest kernel is idle: with one CPU as on "
++         "sun4u, with two Solaris 2.6 to 10 (default: on)");
+++    object_class_property_add_bool(oc, "creator", ultra2_get_creator,
+++                                   ultra2_set_creator);
+++    object_class_property_set_description(oc, "creator",
+++        "a Creator3D (SUNW,ffb) in the UPA slot, in place of the cg6");
++     compat_props_add(mc->compat_props, ultra2_props,
++                      G_N_ELEMENTS(ultra2_props));
++ }
+diff --git a/debian/patches/wsh/0582-tests-qtest-test-the-Creator3D-of-the-Ultra-2-and-it.patch b/debian/patches/wsh/0582-tests-qtest-test-the-Creator3D-of-the-Ultra-2-and-it.patch
+new file mode 100644
+index 0000000..9e7c369
+--- /dev/null
++++ b/debian/patches/wsh/0582-tests-qtest-test-the-Creator3D-of-the-Ultra-2-and-it.patch
+@@ -0,0 +1,435 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] tests/qtest: test the Creator3D of the Ultra 2, and its PROM
++
++ultra2-test, seven cases of LEMU's: what Solaris's X server draws with, a
++process that gets registers that are all 0, a polyline, the three settings of
++the plane enables, the retrace interrupt through the user registers, the cursor
++and a window ID that comes before its colours. Polyline and plane-enables come
++with two faults that LEMU's former model had and this one never did.
++
++sun4u-ffb-test, case prom-size, LEMU's: the FCode in the card's PROM has the
++size the card starts in, and a right checksum. The image is built with OpenBIOS
++in wsh-pve and isn't in this tree: without it the case is skipped.
++
++Never for QEMU: they test LEMU's code.
++
++Origin: https://github.com/tenox7/lemu/commit/55d59f06cb4db195d484bc5b4dec66794a53350c
++Origin: https://github.com/tenox7/lemu/commit/dcc3a8814ec640ee30f96c6719b18ab13cf3007c
++Origin: https://github.com/tenox7/lemu/commit/f7d62576eb64da21c09dc5fd0279d522ae7d3a9b
++Origin: https://github.com/tenox7/lemu/commit/89e4afc82e88d3caead496da572c873a81b19e28
++---
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index b294ae5..c53d7fd 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -1738,6 +1738,52 @@ static void test_mode_default(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * The FCode in the card's PROM sets up the console and the node's width and
+++ * height for the mode the card starts in: the image carries placeholders
+++ * (b(lit) 0x5a5a5a01 and 0x5a5a5a02) that the device fills in, and its
+++ * header's checksum is the sum of the bytes after the header
+++ */
+++static void check_prom_size(const char *args, uint32_t width, uint32_t height)
+++{
+++    QTestState *qts = qtest_initf("-M sun4u -vga ffb %s", args);
+++    uint8_t prom[4096];
+++    uint8_t lit[5] = { 0x10 };
+++    uint32_t len;
+++    uint16_t sum = 0;
+++
+++    qtest_memread(qts, FFB, prom, sizeof(prom));
+++    if (prom[0] == 0) {
+++        /* the image comes from wsh-pve's openbios/ffb, not from this tree */
+++        g_test_skip("no QEMU,ffb.bin");
+++        qtest_quit(qts);
+++        return;
+++    }
+++    /* the FCode header: start byte, format, checksum, length */
+++    g_assert_cmphex(prom[0], ==, 0xf1);
+++    len = ldl_be_p(prom + 4);
+++    g_assert_cmpuint(len, >, 8);
+++    g_assert_cmpuint(len, <=, sizeof(prom));
+++    for (uint32_t i = 8; i < len; i++) {
+++        sum += prom[i];
+++    }
+++    g_assert_cmphex(lduw_be_p(prom + 2), ==, sum);
+++    stl_be_p(lit + 1, width);
+++    g_assert_nonnull(memmem(prom, len, lit, sizeof(lit)));
+++    stl_be_p(lit + 1, height);
+++    g_assert_nonnull(memmem(prom, len, lit, sizeof(lit)));
+++    g_assert_null(memmem(prom, len, "\x10\x5a\x5a\x5a", 4));
+++    qtest_quit(qts);
+++}
+++
+++static void test_prom_size(void)
+++{
+++    check_prom_size("", 1152, 900);
+++    check_prom_size("-g 1280x1024", 1280, 1024);
+++    check_prom_size("-global sun-ffb.width=1920 -global sun-ffb.height=1200",
+++                    1920, 1200);
+++}
+++
++ /*
++  * The top mode, 1920x1200 at 75 Hz: high resolution (FBCFG0 0x30), pixel
++  * format 8/2:1 (clocks of 4 pixels), no double buffering in the DAC
++@@ -2521,6 +2567,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/aaline", test_aaline);
++     qtest_add_func("/sun4u/ffb/aadot", test_aadot);
++     qtest_add_func("/sun4u/ffb/mode-default", test_mode_default);
+++    qtest_add_func("/sun4u/ffb/prom-size", test_prom_size);
++     qtest_add_func("/sun4u/ffb/mode-max", test_mode_max);
++     qtest_add_func("/sun4u/ffb/mode-size-only", test_mode_size_only);
++     qtest_add_func("/sun4u/ffb/mode-refused", test_mode_refused);
++diff --git a/tests/qtest/ultra2-test.c b/tests/qtest/ultra2-test.c
++index e5212fc..fabc69d 100644
++--- a/tests/qtest/ultra2-test.c
+++++ b/tests/qtest/ultra2-test.c
++@@ -22,6 +22,7 @@
++ #define SCSI_IMAP       (SYSIO + 0x3000)
++ #define PFAIL_IMAP      (SYSIO + 0x3020)
++ #define TIMER0_IMAP     (SYSIO + 0x3060)
+++#define GFX_IMAP        (SYSIO + 0x3090)
++ #define PFAIL_ICLR      (SYSIO + 0x3820)
++ #define TIMER0_ICLR     (SYSIO + 0x3860)
++ #define TIMER0_COUNT    (SYSIO + 0x3c00)
++@@ -38,6 +39,11 @@
++ 
++ #define UPA_PORT(n)     (0x1c000000000ULL + (n) * 0x200000000ULL)
++ #define SBUS(slot, off) (0x1ff00000000ULL + (slot) * 0x10000000ULL + (off))
+++#define FFB             0x1fc00000000ULL
+++#define FFB_FBC(r)      (FFB + 0x600000 + (r))
+++#define FFB_DFB8R(x, y) (FFB + 0x1000000 + (y) * 2048 + (x))
+++#define FFB_DFB24(x, y) (FFB + 0x2000000 + (y) * 8192 + (x) * 4)
+++
++ #define ZS_CTRL_A       SBUS(0xf, 0x1100004)
++ #define FAS_DMA         SBUS(0xe, 0x8800000)
++ #define FAS_REG(r)      (SBUS(0xe, 0x8810000) + (r) * 4)
++@@ -893,6 +899,311 @@ static void test_idle_mp_off(void)
++     unlink(path);
++ }
++ 
+++/* With a display, as start() has none */
+++static QTestState *creator_init(void)
+++{
+++    return qtest_initf("-M ultra2,creator=on -bios %s", prom);
+++}
+++
+++static void ffb_fbc(QTestState *qts, unsigned reg, uint32_t val)
+++{
+++    qtest_writel(qts, FFB_FBC(reg), val);
+++}
+++
+++static uint32_t ffb_red(QTestState *qts, unsigned x, unsigned y)
+++{
+++    return qtest_readl(qts, FFB_DFB24(x, y)) & 0xff;
+++}
+++
+++/* Fill as Solaris' X server does: X1 and Y1 are the first ones outside */
+++static void ffb_fill(QTestState *qts, unsigned x, unsigned y, unsigned x1,
+++                     unsigned y1, uint32_t colour)
+++{
+++    ffb_fbc(qts, 0x208, colour);
+++    ffb_fbc(qts, 0x300, 9);
+++    ffb_fbc(qts, 0x060, 2);
+++    ffb_fbc(qts, 0x068, y);
+++    ffb_fbc(qts, 0x06c, x);
+++    ffb_fbc(qts, 0x070, y1 - (y & ~3));
+++    ffb_fbc(qts, 0x064, x1 - (x & ~7));
+++}
+++
+++static void test_creator(void)
+++{
+++    QTestState *qts = creator_init();
+++
+++    /* the planes of buffer A, one colour, no clip */
+++    ffb_fbc(qts, 0x200, 0x0080180f);
+++    ffb_fbc(qts, 0x254, 0x201c7057);
+++    ffb_fbc(qts, 0x258, 0x00000083);
+++    ffb_fbc(qts, 0x290, 0xffffffff);
+++
+++    ffb_fill(qts, 0, 0, 64, 64, 1);
+++    ffb_fill(qts, 13, 7, 21, 9, 2);
+++    g_assert_cmphex(ffb_red(qts, 13, 7), ==, 2);
+++    g_assert_cmphex(ffb_red(qts, 20, 8), ==, 2);
+++    g_assert_cmphex(ffb_red(qts, 12, 7), ==, 1);
+++    g_assert_cmphex(ffb_red(qts, 21, 8), ==, 1);
+++    g_assert_cmphex(ffb_red(qts, 20, 9), ==, 1);
+++
+++    /* a clip rectangle, and another one added to it */
+++    ffb_fbc(qts, 0x220, 0x00100010);
+++    ffb_fbc(qts, 0x224, 0x00130013);
+++    ffb_fbc(qts, 0x2a0, 0x00200020);
+++    ffb_fbc(qts, 0x2a4, 0x00230023);
+++    for (unsigned r = 0x2a8; r < 0x2c0; r += 8) {
+++        ffb_fbc(qts, r, 0x00010001);
+++        ffb_fbc(qts, r + 4, 0);
+++    }
+++    ffb_fbc(qts, 0x200, 0x000c2000);
+++    ffb_fill(qts, 0, 0, 64, 64, 3);
+++    g_assert_cmphex(ffb_red(qts, 0x10, 0x13), ==, 3);
+++    g_assert_cmphex(ffb_red(qts, 0x23, 0x20), ==, 3);
+++    g_assert_cmphex(ffb_red(qts, 0x14, 0x13), ==, 1);
+++    g_assert_cmphex(ffb_red(qts, 0x1f, 0x20), ==, 1);
+++    ffb_fbc(qts, 0x200, 0x00041000);
+++
+++    /* the diamond of a CDE toggle: the last vertex has registers of its own */
+++    ffb_fbc(qts, 0x208, 4);
+++    ffb_fbc(qts, 0x300, 7);
+++    ffb_fbc(qts, 0x060, 40);
+++    ffb_fbc(qts, 0x064, 47);
+++    ffb_fbc(qts, 0x070, 47);
+++    ffb_fbc(qts, 0x074, 54);
+++    ffb_fbc(qts, 0x060, 54);
+++    ffb_fbc(qts, 0x064, 47);
+++    ffb_fbc(qts, 0x050, 47);
+++    ffb_fbc(qts, 0x054, 40);
+++    g_assert_cmphex(ffb_red(qts, 47, 41), ==, 4);
+++    g_assert_cmphex(ffb_red(qts, 40, 47), ==, 4);
+++    g_assert_cmphex(ffb_red(qts, 53, 47), ==, 4);
+++    g_assert_cmphex(ffb_red(qts, 54, 47), ==, 1);
+++    g_assert_cmphex(ffb_red(qts, 47, 54), ==, 1);
+++    g_assert_cmphex(ffb_red(qts, 41, 41), ==, 1);
+++
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * Solaris gives a process that maps the card registers of its own, all 0. What
+++ * it writes for them must not turn off buffer A, or SunPC's window stays black.
+++ */
+++static void test_creator_new_context(void)
+++{
+++    QTestState *qts = creator_init();
+++
+++    ffb_fbc(qts, 0x254, 0x201c7557);
+++    qtest_writeb(qts, FFB_DFB8R(5, 6), 0x11);
+++    ffb_fbc(qts, 0x254, 0x00000000);
+++    ffb_fbc(qts, 0x254, 0x80000000);
+++    ffb_fbc(qts, 0x254, 0x00000000);
+++    g_assert_cmphex(ffb_red(qts, 5, 6), ==, 0x11);
+++    qtest_writeb(qts, FFB_DFB8R(5, 6), 0x22);
+++    g_assert_cmphex(ffb_red(qts, 5, 6), ==, 0x22);
+++    qtest_quit(qts);
+++}
+++
+++/* A polyline has its start only once: each line goes on from the last end */
+++static void test_creator_polyline(void)
+++{
+++    QTestState *qts = creator_init();
+++
+++    ffb_fbc(qts, 0x200, 0x0080180f);
+++    ffb_fbc(qts, 0x254, 0x201c7057);
+++    ffb_fbc(qts, 0x258, 0x00000083);
+++    ffb_fbc(qts, 0x290, 0xffffffff);
+++    ffb_fill(qts, 0, 0, 64, 64, 1);
+++
+++    /* a box, as Java draws the edge of a button */
+++    ffb_fbc(qts, 0x208, 2);
+++    ffb_fbc(qts, 0x300, 3);
+++    ffb_fbc(qts, 0x060, 10);
+++    ffb_fbc(qts, 0x064, 10);
+++    ffb_fbc(qts, 0x070, 10);
+++    ffb_fbc(qts, 0x074, 30);
+++    ffb_fbc(qts, 0x070, 30);
+++    ffb_fbc(qts, 0x074, 30);
+++    ffb_fbc(qts, 0x070, 30);
+++    ffb_fbc(qts, 0x074, 10);
+++    ffb_fbc(qts, 0x070, 10);
+++    ffb_fbc(qts, 0x074, 10);
+++    g_assert_cmphex(ffb_red(qts, 20, 10), ==, 2);
+++    g_assert_cmphex(ffb_red(qts, 30, 20), ==, 2);
+++    g_assert_cmphex(ffb_red(qts, 20, 30), ==, 2);
+++    g_assert_cmphex(ffb_red(qts, 10, 20), ==, 2);
+++    g_assert_cmphex(ffb_red(qts, 20, 20), ==, 1);
+++
+++    qtest_quit(qts);
+++}
+++
+++/* The planes of a group are off, all on, or as the plane mask has them */
+++static void test_creator_plane_enables(void)
+++{
+++    QTestState *qts = creator_init();
+++
+++    ffb_fbc(qts, 0x200, 0x0080180f);
+++    ffb_fbc(qts, 0x258, 0x00000083);
+++    ffb_fbc(qts, 0x290, 0xffffff0f);
+++    ffb_fbc(qts, 0x254, 0x201c706a);
+++    ffb_fill(qts, 0, 0, 8, 8, 0x11);
+++    g_assert_cmphex(ffb_red(qts, 4, 4), ==, 0x11);
+++    ffb_fbc(qts, 0x254, 0x201c707f);
+++    ffb_fill(qts, 0, 0, 8, 8, 0x22);
+++    g_assert_cmphex(ffb_red(qts, 4, 4), ==, 0x12);
+++    ffb_fbc(qts, 0x254, 0x201c7055);
+++    ffb_fill(qts, 0, 0, 8, 8, 0x33);
+++    g_assert_cmphex(ffb_red(qts, 4, 4), ==, 0x12);
+++
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * The vertical retrace interrupt: the X servers of Solaris 2.6 and 7 wait for
+++ * it without a limit when they load the window ID table.
+++ */
+++static void test_creator_retrace(void)
+++{
+++    QTestState *qts = creator_init();
+++    const uint64_t ucsr = FFB_FBC(0x900);
+++
+++    /* Solaris 2.6 sets the low half of the mapping register by itself */
+++    qtest_writel(qts, GFX_IMAP + 4, 0x80000785);
+++    g_assert_cmphex(qtest_readq(qts, GFX_IMAP), ==, 0x80000785);
+++    g_assert_cmphex(qtest_readl(qts, GFX_IMAP + 4), ==, 0x80000785);
+++    g_assert_cmphex(qtest_readl(qts, GFX_IMAP), ==, 0);
+++
+++    qtest_clock_step(qts, 20 * 1000 * 1000);
+++    g_assert_cmphex(qtest_readl(qts, ucsr) & 0xf, ==, 0);
+++
+++    /* on, and pending after the next retrace: 76 of them a second */
+++    qtest_writel(qts, ucsr, qtest_readl(qts, ucsr) | 8);
+++    g_assert_cmphex(qtest_readl(qts, ucsr) & 0xf, ==, 8);
+++    qtest_clock_step(qts, 14 * 1000 * 1000);
+++    g_assert_cmphex(qtest_readl(qts, ucsr) & 0xf, ==, 0xc);
+++
+++    /* the handler turns it off, and no more come */
+++    qtest_writel(qts, ucsr, 5);
+++    g_assert_cmphex(qtest_readl(qts, ucsr) & 0xf, ==, 0);
+++    qtest_clock_step(qts, 14 * 1000 * 1000);
+++    g_assert_cmphex(qtest_readl(qts, ucsr) & 0xf, ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++/* What is on the screen: a PPM file, the pixels of which are at its end */
+++static char *ffb_screen(QTestState *qts, gsize *len)
+++{
+++    g_autofree char *path = NULL;
+++    char *ppm;
+++    int fd = g_file_open_tmp("ultra2-screen-XXXXXX", &path, NULL);
+++
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    qtest_qmp_assert_success(qts, "{'execute': 'screendump',"
+++                             " 'arguments': {'filename': %s}}", path);
+++    g_assert_true(g_file_get_contents(path, &ppm, len, NULL));
+++    g_assert_cmpint(*len, >, 1280 * 1024 * 3);
+++    unlink(path);
+++    return ppm;
+++}
+++
+++/* The color of the first pixel of line Y, as 0xrrggbb */
+++static uint32_t ffb_shown(QTestState *qts, unsigned y)
+++{
+++    gsize len;
+++    g_autofree char *ppm = ffb_screen(qts, &len);
+++    uint8_t *p = (uint8_t *)ppm + len - (1024 - y) * 1280 * 3;
+++
+++    return p[0] << 16 | p[1] << 8 | p[2];
+++}
+++
+++static void ffb_dac(QTestState *qts, uint32_t reg, uint32_t val)
+++{
+++    qtest_writel(qts, FFB + 0x400000, reg);
+++    qtest_writel(qts, FFB + 0x400004, val);
+++}
+++
+++static void ffb_wid(QTestState *qts, unsigned y, unsigned y1, uint32_t wid)
+++{
+++    ffb_fbc(qts, 0x200, 0x0080180c);
+++    ffb_fbc(qts, 0x254, 0x403cb0d5);
+++    ffb_fbc(qts, 0x258, 0x00008300);
+++    ffb_fbc(qts, 0x35c, 0xff);
+++    ffb_fill(qts, 0, y, 64, y1, wid << 24);
+++}
+++
+++static void ffb_color(QTestState *qts, unsigned y, unsigned y1, uint32_t color)
+++{
+++    ffb_fbc(qts, 0x200, 0x0080180f);
+++    ffb_fbc(qts, 0x254, 0x201c707f);
+++    ffb_fbc(qts, 0x258, 0x00000083);
+++    ffb_fbc(qts, 0x290, 0xffffffff);
+++    ffb_fill(qts, 0, y, 64, y1, color);
+++}
+++
+++/*
+++ * A 24-bit window moves over an 8-bit one: the window IDs come first. Until
+++ * the colors do, the old pixels must not show as if they were 24-bit ones.
+++ */
+++static void test_creator_wid_first(void)
+++{
+++    QTestState *qts = creator_init();
+++
+++    ffb_dac(qts, 0x6000, 1);            /* video on */
+++    ffb_dac(qts, 0x1001, 0x320);        /* 8 bits of window ID */
+++    ffb_dac(qts, 0x3200, 0x4000);       /* 0: 24-bit */
+++    ffb_dac(qts, 0x3201, 0x1100);       /* 1: red is an index */
+++    ffb_dac(qts, 0x3150, 2);
+++    ffb_dac(qts, 0x2007, 0x332211);
+++    ffb_wid(qts, 0, 64, 1);
+++    ffb_color(qts, 0, 64, 0xffff07);
+++    g_assert_cmphex(ffb_shown(qts, 0), ==, 0x112233);
+++
+++    ffb_wid(qts, 0, 64, 0);
+++    g_assert_cmphex(ffb_shown(qts, 0), ==, 0x112233);
+++    /* nor half of the old picture and half of the new one */
+++    ffb_color(qts, 0, 32, 0x665544);
+++    g_assert_cmphex(ffb_shown(qts, 0), ==, 0x112233);
+++    ffb_color(qts, 32, 64, 0x665544);
+++    g_assert_cmphex(ffb_shown(qts, 0), ==, 0x445566);
+++    g_assert_cmphex(ffb_shown(qts, 32), ==, 0x445566);
+++
+++    /* a picture that is complete shows, even if the next one has begun */
+++    ffb_color(qts, 0, 64, 0xffff07);
+++    ffb_wid(qts, 0, 64, 1);
+++    g_assert_cmphex(ffb_shown(qts, 0), ==, 0x07ffff);
+++    /* if no colors come, that was all */
+++    qtest_clock_step(qts, 100 * 1000 * 1000);
+++    g_assert_cmphex(ffb_shown(qts, 0), ==, 0x112233);
+++    qtest_quit(qts);
+++}
+++
+++/* the arrow of Solaris: plane 1 is the mask, and color 0 is never set */
+++static void test_creator_cursor(void)
+++{
+++    QTestState *qts = creator_init();
+++    g_autofree char *ppm = NULL;
+++    const uint64_t dac = FFB + 0x400000;
+++    gsize len;
+++
+++    qtest_writel(qts, dac, 0x6000);             /* video on */
+++    qtest_writel(qts, dac + 4, 1);
+++    qtest_writel(qts, dac + 8, 0);              /* the shape */
+++    qtest_writel(qts, dac + 0xc, 0x40000000);
+++    qtest_writel(qts, dac + 8, 0x80);           /* the mask */
+++    qtest_writel(qts, dac + 0xc, 0xc0000000);
+++    qtest_writel(qts, dac + 8, 0x100);
+++    qtest_writel(qts, dac + 0xc, 0);
+++    qtest_writel(qts, dac + 8, 0x102);
+++    qtest_writel(qts, dac + 0xc, 0x332211);
+++    qtest_writel(qts, dac + 0xc, 0x665544);
+++    qtest_writel(qts, dac + 0xc, 0);            /* at 0, 0 */
+++
+++    ppm = ffb_screen(qts, &len);
+++    g_assert_cmpmem(ppm + len - 1280 * 1024 * 3, 6,
+++                    "\x11\x22\x33\x44\x55\x66", 6);
+++    qtest_quit(qts);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     int fd, ret;
++@@ -920,6 +1231,13 @@ int main(int argc, char **argv)
++     qtest_add_func("/ultra2/two-cpus", test_two_cpus);
++     qtest_add_func("/ultra2/sysio/irq-target", test_irq_target);
++     qtest_add_func("/ultra2/powerdown", test_powerdown);
+++    qtest_add_func("/ultra2/creator", test_creator);
+++    qtest_add_func("/ultra2/creator-new-context", test_creator_new_context);
+++    qtest_add_func("/ultra2/creator-polyline", test_creator_polyline);
+++    qtest_add_func("/ultra2/creator-plane-enables", test_creator_plane_enables);
+++    qtest_add_func("/ultra2/creator-retrace", test_creator_retrace);
+++    qtest_add_func("/ultra2/creator-cursor", test_creator_cursor);
+++    qtest_add_func("/ultra2/creator-wid-first", test_creator_wid_first);
++     qtest_add_func("/ultra2/cg6", test_cg6);
++     qtest_add_func("/ultra2/floppy", test_floppy);
++     qtest_add_data_func("/ultra2/idle-mp/solaris9", NULL, test_idle_mp);
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides

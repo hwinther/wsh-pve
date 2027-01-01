@@ -12,6 +12,7 @@ come after that, not before.
 
 | Area | State | PRs |
 | --- | --- | --- |
+| The Creator3D is the same model as LEMU's again (pve-qemu `wsh/0579`-`0582`, tenox7/lemu#185 and #172): `hw/display/ffb.c` is LEMU's `sun_ffb.c` byte for byte, and the Ultra 2 can have the card (`-M ultra2,creator=on`), not yet offered by qemu-server (`submodules/SPARC.md`, "The Creator3D as in LEMU, and on the Ultra 2") | open | (this PR) |
 | Sun Ultra 2 with two CPUs: an idle Solaris takes about 5% of a host core instead of 200% (pve-qemu `wsh/0573`, tenox7/lemu#176). SS-10 and SS-20 under Sun's own PROM start all their CPUs (`wsh/0575`, tenox7/lemu#178), not yet offered by qemu-server; they go on after a snapshot or a migration (`wsh/0577`, LEMU's fix, which took the place of our own). Both changes are by Jade Nekotenshi (`submodules/SPARC.md`, "The idle halt of two CPUs") | open | (this PR) |
 | Every machine with an ESP (Sun Ultra 2, sun4m, Am53C974 and DC390 cards): a snapshot with RAM or a live migration under disk load could lose a SCSI command, and the guest stood still until its driver gave up (OpenBSD on the Ultra 2: 57 s, in 4 of 30 snapshots). The controller did not save the data that waits in it, and started I/O while the VM was stopped. With the Am53C974 cards the guest's next bus reset then ended QEMU. pve-qemu `wsh/0567`-`0571`, qtest `wsh/0572` (`submodules/SPARC.md`, "SCSI commands of the ESP in a migration"). Lab, moved 30 times under disk load: OpenBSD on the Ultra 2 lost 2 commands in snapshots and 4 in live migrations before, none now; NetBSD on the SS-5 1 before, none now. Not yet run through PVE | open | (this PR) |
 | SS-5: recordings in NetBSD had silence in them on a busy host (a 400 Hz tone came out as 222 Hz): the CS4231 took them through its output mixer, which NetBSD leaves on. pve-qemu `wsh/0560`, qtest `wsh/0561` (`submodules/SPARC.md`, "Recordings with gaps while the CS4231 mixes"). Playing the input through the mixer can still have gaps then | this PR |
@@ -1392,8 +1393,8 @@ merged; what is left of them is item 2 under "Next".
   - Linux's clock is slow when OpenBoot 3.25 measures the CPU's 300 MHz too high at its start (302-328 MHz in 20 resets with one CPU
     on a busy host). Find how it measures, and what in the timer or `%tick` makes it late;
   - Debian's `-smp` kernel uses a whole host core when idle, with one CPU as well: the idle halt does not take effect with it;
-  - the Creator3D at UPA port 0x1e with our model (`hw/display/ffb.c`) instead of LEMU's 2D one; check what OpenBoot 3.25 and
-    the drivers expect of its IDs;
+  - the Creator3D in PVE: QEMU has it since 2027-01-01 (`-M ultra2,creator=on`, `wsh/0581`). Left: `vga: ffb` for `ultra2` in qemu-server and
+    pve-manager with their tests and messages (it starts at 1280x1024, so no `res=` at first), the user guide, and a run through PVE;
   - OpenBIOS has no driver for the SYSIO or the FAS366; nothing planned.
 - **Host OpenGL for Solaris on the Creator3D and the cg14 (optional, off by default).** LEMU's
   `hw/display/hostgl/` (2026-12-23, GPL-2.0-or-later) runs a guest library's OpenGL calls on the
@@ -1593,7 +1594,7 @@ merged; what is left of them is item 2 under "Next".
     only with the smallest package set on the serial console. BSD and Linux were not tried, and idle CPUs
     are halted for Solaris only.
   - **Steps after the merge:**
-    1. The patches. #186 overlaps our Creator model and our CS4231 for the Ultra 5/10, so those need fitting together.
+    1. The patches. Our Creator model is LEMU's since 2027-01-01, with the `card` property for the second one (`wsh/0580`). #186 overlaps our CS4231 for the Ultra 5/10, so that needs fitting together.
     2. The PROM, through the `submodules/sparc` pin like the other Sun PROMs.
     3. `wsh-lab`: Solaris 8 and 9 with one and four CPUs, a 30-minute load test as on the Ultra 2, then NetBSD, OpenBSD and Linux.
     4. Proxmox: profile, CPU limit, wizard, e2e tests, docs. Then an answer on #902.
