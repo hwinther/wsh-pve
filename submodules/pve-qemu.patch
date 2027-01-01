@@ -77,10 +77,10 @@ index a6c0e8d..50cf1d1 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..748fb57 100644
+index 542c06b..80bffd6 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,507 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,509 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -588,6 +588,303 @@ index 542c06b..748fb57 100644
 +wsh/0580-hw-display-ffb-property-card-for-a-second-card-in-a.patch
 +wsh/0581-hw-sparc64-ultra2-property-creator-a-Creator3D-in-th.patch
 +wsh/0582-tests-qtest-test-the-Creator3D-of-the-Ultra-2-and-it.patch
++wsh-proxmox/0001-savevm-async-keep-the-guest-stopped-until-savevm-end.patch
++wsh-proxmox/0002-tests-qtest-test-whether-the-guest-runs-in-a-snapsh.patch
+diff --git a/debian/patches/wsh-proxmox/0001-savevm-async-keep-the-guest-stopped-until-savevm-end.patch b/debian/patches/wsh-proxmox/0001-savevm-async-keep-the-guest-stopped-until-savevm-end.patch
+new file mode 100644
+index 0000000..50df2db
+--- /dev/null
++++ b/debian/patches/wsh-proxmox/0001-savevm-async-keep-the-guest-stopped-until-savevm-end.patch
+@@ -0,0 +1,78 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] savevm-async: keep the guest stopped until savevm-end
++
++PVE takes a snapshot with RAM in this order: savevm-start, wait until
++query-savevm says 'completed', the snapshots of the disks, savevm-end. But the
++guest was started again as soon as the state was saved, and wrote to its disks
++until their snapshots were taken. After a rollback the disks were newer than
++the RAM: what a guest had read or written didn't match, and a mounted file
++system could be damaged.
++
++Leave the guest stopped and let savevm-end start it, as savevm-end already does
++after a savevm-start without a state file. PVE always calls it, also when
++something failed. If the save fails or is cancelled, the guest starts at once,
++as before. skip-vm-start (hibernation) is unchanged.
++
++The guest waits in 'paused', not in 'finish-migrate', where QMP 'cont' is
++refused. So "qm resume" works if the snapshot's task was killed. It works now
++too for a guest that was paused before the snapshot: it was left in
++'finish-migrate' and could not be resumed.
++
++The fault is in Proxmox's savevm-async.c, not in QEMU. So this patch is not in
++wsh/, whose patches the browser build applies to a QEMU without Proxmox's.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/migration/savevm-async.c b/migration/savevm-async.c
++index e903717..3f67535 100644
++--- a/migration/savevm-async.c
+++++ b/migration/savevm-async.c
++@@ -250,11 +250,21 @@ static void process_savevm_finalize(void *opaque)
++         save_snapshot_error("process_savevm_cleanup: invalid state: %d",
++                             snap_state.state);
++     }
++-    if (snap_state.vm_needs_start) {
++-        if (!should_skip_vm_start()) {
++-            vm_start();
++-        }
+++    if (should_skip_vm_start()) {
++         snap_state.vm_needs_start = false;
+++    } else if (snap_state.vm_needs_start && snap_state.state != SAVE_STATE_COMPLETED) {
+++        /* no snapshot, so nothing to wait for */
+++        vm_start();
+++        snap_state.vm_needs_start = false;
+++    } else if (runstate_check(RUN_STATE_FINISH_MIGRATE)) {
+++        /*
+++         * The snapshots of the disks are taken next and must match the saved
+++         * RAM. So leave it to savevm-end to start the guest, if it was running.
+++         * QMP 'cont' refuses to start a guest in finish-migrate, but the user
+++         * must be able to if savevm-end never comes, and also if the guest was
+++         * paused from the beginning.
+++         */
+++        runstate_set(RUN_STATE_PAUSED);
++     }
++ 
++     DPRINTF("timing: process_savevm_finalize (full) took %ld ms\n",
++diff --git a/qapi/misc.json b/qapi/misc.json
++index 48359a8..f008225 100644
++--- a/qapi/misc.json
+++++ b/qapi/misc.json
++@@ -468,13 +468,16 @@
++ #
++ # Prepare for snapshot and halt VM.  Save VM state to statefile.  When
++ # a @statefile is used, then the VM is only halted before completion.
++-# Use @query-savevm to check the state of the operation.
+++# Use @query-savevm to check the state of the operation.  Once it is
+++# 'completed', the VM stays halted until @savevm-end, so that
+++# snapshots of its disks match the saved state.
++ #
++ # @statefile: target file that state should be written to.
++ #
++ # @skip-vm-start: Do not resume the VM after the snapshot is done
++ #                 successfully, even if the VM was running before
++-#                 snapshot completion.  Useful for hibernation.
+++#                 snapshot completion, not with @savevm-end either.
+++#                 Useful for hibernation.
++ #
++ ##
++ { 'command': 'savevm-start', 'data': { '*statefile': 'str',
+diff --git a/debian/patches/wsh-proxmox/0002-tests-qtest-test-whether-the-guest-runs-in-a-snapsh.patch b/debian/patches/wsh-proxmox/0002-tests-qtest-test-whether-the-guest-runs-in-a-snapsh.patch
+new file mode 100644
+index 0000000..b5b0f94
+--- /dev/null
++++ b/debian/patches/wsh-proxmox/0002-tests-qtest-test-whether-the-guest-runs-in-a-snapsh.patch
+@@ -0,0 +1,205 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test whether the guest runs in a snapshot with RAM
++
++Is the guest stopped after the state is saved, and running after savevm-end?
++Also for a guest paused before, a state that can't be written, a snapshot that
++was given up, hibernation, and a snapshot of the disks only.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 54fccc0..d793ebc 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -54,6 +54,7 @@ qtests_filter = \
++ qtests_i386 = \
++   (slirp.found() ? ['pxe-test'] : []) + \
++   qtests_filter + \
+++  (config_all_devices.has_key('CONFIG_I440FX') ? ['savevm-async-test'] : []) +             \
++   (config_all_devices.has_key('CONFIG_ACPI_VMGENID') ? ['vmgenid-test'] : []) +             \
++   (config_all_devices.has_key('CONFIG_AHCI_ICH9') and have_tools ? ['ahci-test'] : []) +    \
++   (config_all_devices.has_key('CONFIG_AHCI_ICH9') ? ['tco-test'] : []) +                    \
++diff --git a/tests/qtest/savevm-async-test.c b/tests/qtest/savevm-async-test.c
++new file mode 100644
++index 0000000..c3f1ac2
++--- /dev/null
+++++ b/tests/qtest/savevm-async-test.c
++@@ -0,0 +1,178 @@
+++/*
+++ * QTest: is the guest stopped or running during and after a snapshot with RAM
+++ * (Proxmox VE's savevm-start and savevm-end)
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++
+++typedef struct {
+++    QTestState *qts;
+++    char *state;        /* the state file */
+++    char *rules;        /* blkdebug's: a write to the middle of it fails */
+++} Test;
+++
+++static char *tmp_file(const char *text)
+++{
+++    char *path;
+++    int fd = g_file_open_tmp("savevm-async-XXXXXX", &path, NULL);
+++
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    g_assert_true(g_file_set_contents(path, text, -1, NULL));
+++    return path;
+++}
+++
+++static void setup(Test *t)
+++{
+++    t->state = tmp_file("");
+++    g_assert_cmpint(truncate(t->state, 1024 * 1024 * 1024), ==, 0);
+++    t->rules = tmp_file("[inject-error]\nevent = \"none\"\n"
+++                        "iotype = \"write\"\nsector = \"200\"\n"
+++                        "errno = \"5\"\n");
+++    t->qts = qtest_init("-machine pc -m 16 -nodefaults");
+++}
+++
+++static void teardown(Test *t)
+++{
+++    qtest_quit(t->qts);
+++    unlink(t->state);
+++    unlink(t->rules);
+++    g_free(t->state);
+++    g_free(t->rules);
+++}
+++
+++static void command(Test *t, const char *name)
+++{
+++    qtest_qmp_assert_success(t->qts, "{'execute': %s}", name);
+++}
+++
+++static void check(Test *t, const char *status)
+++{
+++    QDict *ret = qtest_qmp_assert_success_ref(t->qts,
+++                                              "{'execute': 'query-status'}");
+++
+++    g_assert_cmpstr(qdict_get_str(ret, "status"), ==, status);
+++    qobject_unref(ret);
+++}
+++
+++/* save the state to @file and wait until it is there, or has failed */
+++static void save(Test *t, const char *file, bool skip, const char *result)
+++{
+++    g_autofree char *status = NULL;
+++
+++    qtest_qmp_assert_success(t->qts, "{'execute': 'savevm-start', 'arguments':"
+++                             " {'statefile': %s, 'skip-vm-start': %i}}",
+++                             file, skip);
+++    do {
+++        QDict *ret = qtest_qmp_assert_success_ref(t->qts,
+++                                             "{'execute': 'query-savevm'}");
+++
+++        g_free(status);
+++        status = g_strdup(qdict_get_str(ret, "status"));
+++        qobject_unref(ret);
+++        g_usleep(1000);
+++    } while (!strcmp(status, "active"));
+++    g_assert_cmpstr(status, ==, result);
+++}
+++
+++/* stopped for the snapshots of the disks, and that more than once */
+++static void test_running(void)
+++{
+++    Test t;
+++
+++    setup(&t);
+++    for (int i = 0; i < 3; i++) {
+++        check(&t, "running");
+++        save(&t, t.state, false, "completed");
+++        check(&t, "paused");
+++        command(&t, "savevm-end");
+++        check(&t, "running");
+++    }
+++    teardown(&t);
+++}
+++
+++/* a guest that the user had paused stays so, and the user can resume it */
+++static void test_paused(void)
+++{
+++    Test t;
+++
+++    setup(&t);
+++    command(&t, "stop");
+++    save(&t, t.state, false, "completed");
+++    check(&t, "paused");
+++    command(&t, "savevm-end");
+++    check(&t, "paused");
+++    command(&t, "cont");
+++    check(&t, "running");
+++    teardown(&t);
+++}
+++
+++/* the snapshot was given up without savevm-end: the user can resume */
+++static void test_cont(void)
+++{
+++    Test t;
+++
+++    setup(&t);
+++    save(&t, t.state, false, "completed");
+++    command(&t, "cont");
+++    check(&t, "running");
+++    command(&t, "savevm-end");
+++    check(&t, "running");
+++    teardown(&t);
+++}
+++
+++/* no state, so there is nothing to wait for */
+++static void test_failed(void)
+++{
+++    g_autofree char *file = NULL;
+++    Test t;
+++
+++    setup(&t);
+++    file = g_strdup_printf("blkdebug:%s:%s", t.rules, t.state);
+++    save(&t, file, false, "failed");
+++    check(&t, "running");
+++    command(&t, "savevm-end");
+++    check(&t, "running");
+++    teardown(&t);
+++}
+++
+++/* hibernation: PVE ends QEMU now */
+++static void test_skip(void)
+++{
+++    Test t;
+++
+++    setup(&t);
+++    save(&t, t.state, true, "completed");
+++    check(&t, "finish-migrate");
+++    command(&t, "savevm-end");
+++    check(&t, "finish-migrate");
+++    teardown(&t);
+++}
+++
+++/* only the disks: no state file */
+++static void test_no_ram(void)
+++{
+++    Test t;
+++
+++    setup(&t);
+++    command(&t, "savevm-start");
+++    check(&t, "save-vm");
+++    command(&t, "savevm-end");
+++    check(&t, "running");
+++    teardown(&t);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++    qtest_add_func("savevm-async/running", test_running);
+++    qtest_add_func("savevm-async/paused", test_paused);
+++    qtest_add_func("savevm-async/cont", test_cont);
+++    qtest_add_func("savevm-async/failed", test_failed);
+++    qtest_add_func("savevm-async/skip", test_skip);
+++    qtest_add_func("savevm-async/no-ram", test_no_ram);
+++    return g_test_run();
+++}
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
