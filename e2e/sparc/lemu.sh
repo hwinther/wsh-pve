@@ -23,8 +23,8 @@
 # --version), <output dir>/firmware/ the branch's own pc-bios images openbios-sparc32,
 # openbios-sparc64, QEMU,tcx.bin and QEMU,cgthree.bin, and Sun's OpenBoot ultra5-obp-3.31.bin when
 # the branch has it (LEMU since e4822c91a6; the same image as the one pve-qemu-kvm installs from
-# submodules/sparc, which an older branch keeps using), and openbios-sun4v (-M sun4v-ldom) when it has
-# that.
+# submodules/sparc, which an older branch keeps using), and in the same way the Ultra 2's OpenBoot
+# ultra2-obp-3.25.bin and openbios-sun4v (-M sun4v-ldom).
 set -eu
 TREE=$(cd "$1" && pwd)
 mkdir -p "$2" "$3/bin" "$3/firmware"
@@ -33,7 +33,7 @@ OUT=$(cd "$3" && pwd)
 JOBS=${JOBS:-$(nproc)}
 PKGVERSION=${PKGVERSION:-wsh-lemu}
 FIRMWARE="openbios-sparc32 openbios-sparc64 QEMU,tcx.bin QEMU,cgthree.bin"
-FIRMWARE_OPTIONAL="ultra5-obp-3.31.bin openbios-sun4v"
+FIRMWARE_OPTIONAL="ultra5-obp-3.31.bin ultra2-obp-3.25.bin openbios-sun4v"
 
 log() { printf '%s\n' "lemu: $*" >&2; }
 

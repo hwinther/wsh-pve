@@ -2,7 +2,8 @@
 # e2e/sparc/README.md "LEMU branches"): qemu-system-sparc and qemu-system-sparc64 from lemu.sh in
 # /usr/local/bin (before the package's /usr/bin in PATH) and the branch's own pc-bios images
 # openbios-sparc32, openbios-sparc64, QEMU,tcx.bin, QEMU,cgthree.bin and, when the branch has them,
-# openbios-sun4v and Sun's OpenBoot ultra5-obp-3.31.bin over those in LAB_FIRMWARE (/usr/share/kvm), the -L directory where
+# openbios-sun4v and Sun's OpenBoot ultra5-obp-3.31.bin and ultra2-obp-3.25.bin over those in LAB_FIRMWARE
+# (/usr/share/kvm), the -L directory where
 # the scenarios' BIOS names are looked up (scenarios/_sparc64.py). Never the lab's OpenBIOS: the run
 # tests the branch as it is. The other firmware (the Sun PROMs of sun4m) stays the package's, and so
 # does ultra5-obp-3.31.bin for a branch without its own copy (the same image: LEMU's pc-bios copy and

@@ -1319,6 +1319,17 @@ MATRICES["lemu-sun4m-smp"] = [
      {**LEMU_SMP, **SS10PROM, "SMP": "2", "BOOT_ARGS": "-r"}),
     ("ss20prom-4cpu-busy-host", "sun-prom-cpus.py", None, None, {**SS20PROM, "SMP": "4"}),
 ]
+# Solaris 9 on the Ultra 2 with one and two CPUs on a LEMU branch (suite ultra2-smp, tenox7/lemu#176 first):
+# sparc64-smp.py as in the `smp-ultra2` matrix, with less work and load. The idle limits: one CPU took 4 to 10% of
+# a core on the lab host (pve-qemu, the same halt; LEMU master 3.3%), and #176's author measured about 5% with two
+# against under 3% with one, so 20% at most is expected here with two. A CPU that spins costs 100%; on LEMU master
+# both do (199.1%). With one CPU only the timed jobs run.
+LEMU_ULTRA2_SMP = {"GUEST": "solaris", **LEMU_PW, **LEMU_FAIL, "MEM": "1024", "NIC": "hme", "WORK": "1500000"}
+MATRICES["lemu-ultra2-smp"] = [
+    (f"smp-sol9-ultra2-{n}cpu", "sparc64-smp.py", "install-sol9-ultra2.raw", None,
+     {**LEMU_ULTRA2_SMP, "SMP": n, "CPU_BELOW": below, "SOAK": soak})
+    for n, below, soak in (("1", "20", "0"), ("2", "30", "180"))
+]
 # What a suite shown per guest expects of LEMU master, added to the text above its table
 LEMU_EXPECT = {
     "idle-old": ("Expected on a ref without wsh-pve's pve-qemu `wsh/0273` (Solaris 2.2 Generic, SS-10) and "
@@ -1329,6 +1340,14 @@ LEMU_EXPECT = {
                  "The cases with the halt off pass on every ref."),
 }
 LEMU_PER_CASE = {
+    "ultra2-smp": ("Solaris 9 on the Ultra 2 (`-M ultra2`, 1024 MB, serial console) under the ref's own OpenBoot "
+                   "`ultra2-obp-3.25.bin`, with one and two CPUs. Each case: `psrinfo` lists the CPUs; QEMU's host CPU "
+                   "over 60 s of an idle guest (Notes, in % of one core; the limit is 20% with one CPU and 30% with "
+                   "two); one job against two at once, with two CPUs at least 1.5 times as fast; with two CPUs "
+                   "3 minutes of load with every result compared; the power-off. The idle limit is checked last, so \"the rest "
+                   "passed\" means all of that did. Expected on a ref that doesn't halt idle CPUs with `-smp 2` "
+                   "(without tenox7/lemu#176), LEMU master among them: `smp-sol9-ultra2-2cpu` fails at about 200%. "
+                   "`smp-sol9-ultra2-1cpu` is a regression case and passes on every ref."),
     "sun4m-smp": ("Sun's SS-20 and SS-10 PROMs (from the lab image) with 1, 2 and 4 CPUs. `smp-sol26-*`: the PROM's "
                   "banner and then Solaris 2.6's `psrinfo` must list every CPU; one and N copies of two jobs are "
                   "timed; with more than one CPU, 2 minutes of load, in which every CPU must be busy and no checksum "

@@ -15,8 +15,9 @@ first line of a failed case's status goes into the table, as in matrix.py's. A p
 first login was refused and retried (`login_retried` in its metrics, scenarios/_login.py) is named in
 the notes. The suites in matrix.LEMU_PER_CASE (sun4m-sound, sun4m-stopa, openboot-disks,
 openboot-features, sun4m-escc-pace, sun4u-linktoggle, sun4m-record, sun4m-dbri, ss10-bpp, plan9, sun-mouse,
-linux-cd, sun4u-sound, sun4u-simba-sab, sun4v-vds, sun4m-smp: cases that aren't one guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
-for a passed play the seconds its command took (and the rate a longer one kept, `sound_rate_pct`).
+linux-cd, sun4u-sound, sun4u-simba-sab, sun4v-vds, sun4m-smp, ultra2-smp: cases that aren't one guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
+for a passed play the seconds its command took (and the rate a longer one kept, `sound_rate_pct`); for
+a passed ultra2-smp case the idle host CPU use.
 
 `report`: the whole summary: a warning first when the fork's master isn't tenox7/lemu's (the
 versions.txt lines "fork master", "upstream master", "fork vs upstream"), the firmware caveat, the lab
@@ -173,6 +174,8 @@ def case_rows(suite, label, runs):
             result, note = "pass", (f"play {secs} s" if secs is not None else "")
             if pct is not None:
                 note += f", rate {pct}%"
+            if suite == "ultra2-smp" and "cpu_pct" in metrics:  # the number that suite is for
+                note = f"idle {metrics['cpu_pct']}% of a core"
         else:
             result, note = "**FAIL**", first_line(res.get("status"))
         rows.append((name, f"| {name} | `{label}` | {result} | {note} |"))

@@ -16,6 +16,7 @@ import matrix  # noqa: E402
 SL = importlib.import_module("sparc64-save-load")
 VDS = importlib.import_module("sun4v-vds-stress")
 CPUS = importlib.import_module("sun-prom-cpus")
+SMP = importlib.import_module("sparc64-smp")
 SUM, OTHER = "3f6d52a10effdecc43f280ec96b789f3", "0" * 32
 SUM8 = [f"{n:032x}" for n in range(8)]
 # What QEMU printed at the load without pve-qemu wsh/0419 (the patch's message)
@@ -204,6 +205,28 @@ class PromCpus(unittest.TestCase):
         self.assertEqual(self.go([4, 4, 4]), [4, 4, 4])
         with self.assertRaisesRegex(AssertionError, r"^1 of 3 starts listed 4 CPUs: \[4, None, 1\]"):
             self.go([4, None, 1])
+
+
+class IdleLimit(unittest.TestCase):
+    """sparc64-smp.py: the idle limit fails the run, but only after the load and the power-off."""
+    def go(self, pct, below):
+        m, did = mock.Mock(metrics={}, elapsed=lambda: 1.0), []
+        m.cpu_use.side_effect = lambda *_: m.metrics.update(cpu_pct=pct)
+        stubs = {n: mock.Mock(side_effect=lambda *_, n=n: did.append(n)) for n in ("login", "check_cpus", "shell", "put",
+                                                                                   "speedup", "soak")}
+        v = {**SMP.DEFAULTS, "GUEST": "solaris", "CPU_BELOW": below, "SETTLE": "0"}
+        with mock.patch.multiple(SMP, serve=lambda: 1, power_off=lambda *_: did.append("off") or 2.0, **stubs):
+            try:
+                SMP.run(m, v)
+            finally:
+                self.assertEqual(did[-4:], ["speedup", "soak", "check_cpus", "off"])
+                self.assertEqual(m.metrics["poweroff_s"], 2.0)
+
+    def test_limit(self):
+        self.go(5.1, "30")
+        self.go(200.4, "")
+        with self.assertRaisesRegex(AssertionError, r"^idle host CPU use 200.4% of a core, expected below 30%; the rest passed"):
+            self.go(200.4, "30")
 
 
 if __name__ == "__main__":
